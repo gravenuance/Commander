@@ -152,13 +152,11 @@ def test_a_refusal_from_the_save_shows_in_the_dialog_and_keeps_it_open_with_the_
     }
 
 
-def test_a_cleared_factor_is_sent_as_null_for_the_save_to_refuse() -> None:
+def test_a_cleared_factor_sets_the_row_to_null_rather_than_zero() -> None:
     seen = run("""
-    stub.save_settings = async () => answer();
     await open();
     await type($("settings-grace").children[0].querySelector("input"), "");
-    await fire($("settings-save"), "click");
-    return saves()[0][5];
+    return settingsState.grace;
     """)
     assert seen == [
         {"name": "Basalt Monolith", "factor": None},
@@ -286,3 +284,36 @@ def test_every_remove_button_of_the_settings_has_a_tooltip_as_well_as_a_name() -
         ["Remove Basalt Monolith", "Remove Basalt Monolith"],
         ["Remove Rings of Brighthearth", "Remove Rings of Brighthearth"],
     ]
+
+
+def test_saving_refuses_an_edited_row_with_an_out_of_range_or_cleared_factor() -> None:
+    seen = run("""
+    stub.save_settings = async () => answer();
+    await open();
+    const outcomes = [];
+    for (const bad of ["1", "0.5", "11", ""]) {
+      await type($("settings-grace").children[0].querySelector("input"), bad);
+      await fire($("settings-save"), "click");
+      outcomes.push([
+        saves().length,
+        $("settings-error").hidden,
+        $("settings-error").textContent,
+        $("settings-dialog").open,
+      ]);
+    }
+    return outcomes;
+    """)
+    assert seen == [[0, False, "Basalt Monolith: enter a factor over 1 and at most 10.", True]] * 4
+
+
+def test_saving_commits_a_typed_grace_card_even_without_pressing_add() -> None:
+    seen = run("""
+    stub.save_settings = async () => answer();
+    await open({ grace: [] });
+    await type($("settings-grace-name"), "Protean Hulk");
+    await type($("settings-grace-factor"), "10");
+    await fire($("settings-save"), "click");
+    return { saves: saves(), closed: !$("settings-dialog").open };
+    """)
+    assert seen["saves"] == [["save_settings", 1, [], [], False, [{"name": "Protean Hulk", "factor": 10}]]]
+    assert seen["closed"] is True

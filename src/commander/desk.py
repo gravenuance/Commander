@@ -7,6 +7,7 @@ refuses while a sync runs, and a sync refuses while one of them runs.
 """
 
 import logging
+import math
 import threading
 from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -2026,7 +2027,12 @@ def _grace_from_page(entries: object) -> dict[str, float]:
         name = name.strip()
         if len(name) > MAX_TEXT:
             raise ProfileError(f"{name[:30]}...: a card name is at most {MAX_TEXT} characters")
-        if isinstance(factor, bool) or not isinstance(factor, int | float):
+        if (
+            isinstance(factor, bool)
+            or not isinstance(factor, int | float)
+            or not math.isfinite(factor)
+            or not (1 < factor <= MAX_GRACE)
+        ):
             raise ProfileError(f"{name}: the factor must be a number over 1 and at most {MAX_GRACE:g}")
         if name in found:
             raise ProfileError(f"{name} is listed twice in the grace cards")

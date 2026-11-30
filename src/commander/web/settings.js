@@ -153,6 +153,19 @@ async function saveSettings() {
   const s = settingsState;
   const problem = $("settings-error");
   problem.hidden = true;
+  if ($("settings-grace-name").value.trim()) {
+    addGrace();
+    if (!problem.hidden) return;
+  }
+  const badIndex = s.grace.findIndex(
+    (card) => !(typeof card.factor === "number" && Number.isFinite(card.factor) && card.factor > 1 && card.factor <= s.maxGrace),
+  );
+  if (badIndex !== -1) {
+    problem.textContent = `${s.grace[badIndex].name}: enter a factor over 1 and at most ${s.maxGrace}.`;
+    problem.hidden = false;
+    $("settings-grace").children[badIndex]?.querySelector("input")?.focus();
+    return;
+  }
   try {
     await api("save_settings", s.deck, s.adjacent, s.ignore, s.tagSearch, s.grace);
     $("settings-dialog").close();
