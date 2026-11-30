@@ -398,8 +398,11 @@ def test_watch_webview_process_marshals_core_access_to_ui_thread(
             assert callable(action)
             action()
 
+    def passthrough(fn: object) -> object:
+        return fn
+
     dotnet = types.ModuleType("System")
-    vars(dotnet)["Action"] = lambda fn: fn
+    vars(dotnet)["Action"] = passthrough
     monkeypatch.setitem(sys.modules, "System", dotnet)
 
     assert app.watch_webview_process(types.SimpleNamespace(native=FakeNative())) is True
