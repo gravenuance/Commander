@@ -1147,8 +1147,11 @@ def test_a_grace_card_already_in_the_profile_stays_even_when_the_card_data_lacks
 @pytest.mark.parametrize(
     ("grace", "message"),
     [
-        pytest.param([("Arcane Signet", 1)], "grace.Arcane Signet must be a number over 1", id="one"),
+        pytest.param([("Arcane Signet", 1)], "Arcane Signet: the factor must be a number over 1", id="one"),
         pytest.param([("Arcane Signet", 11)], "at most 10", id="over-the-cap"),
+        pytest.param(
+            [("Arcane Signet", float("nan"))], "Arcane Signet: the factor must be a number", id="nan"
+        ),
         pytest.param([("Arcane Signet", None)], "Arcane Signet: the factor must be a number", id="missing"),
         pytest.param([("Arcane Signet", "3")], "Arcane Signet: the factor must be a number", id="text"),
         pytest.param([("Arcane Signet", True)], "Arcane Signet: the factor must be a number", id="flag"),
@@ -1164,6 +1167,7 @@ def test_a_bad_grace_factor_shows_as_the_panels_error_and_leaves_the_file_alone(
     before = profile_file(settings).read_bytes()
     refused = save(desk, [], [], tag_search=True, grace=grace)
     assert message in str(refused["error"])
+    assert "profile.toml" not in str(refused["error"])
     assert set(refused) == {"error"}
     assert profile_file(settings).read_bytes() == before
 

@@ -459,14 +459,15 @@ class Pacer:
         self._rank: Callable[[int], int] | None = None
         self._on_grant: Callable[[str], None] | None = None
 
-    def on_grant(self, listener: Callable[[str], None]) -> None:
+    def on_grant(self, listener: Callable[[str], None] | None) -> None:
         """Tell `listener` the step (`requests_for`) of each call as `wait` grants it its slot, so a caller
         can show which request is going out and not only which ones queue; calls naming no step are not
-        announced. Set before the first call."""
-        self._on_grant = listener
+        announced. Pass None to clear."""
+        with self._turns:
+            self._on_grant = listener
 
-    def rank_by(self, rank: Callable[[int], int]) -> None:
-        """Serve the waiting decks by `rank`, lowest first, read afresh as each slot opens."""
+    def rank_by(self, rank: Callable[[int], int] | None) -> None:
+        """Serve the waiting decks by `rank`, lowest first, read afresh as each slot opens. None clears."""
         with self._turns:
             self._rank = rank
 
@@ -481,13 +482,18 @@ class Pacer:
         with self._turns:
             return len(self._queue)
 
-    def wait(self) -> None:
-        """Block until the next call may go out, then count it as sent."""
+    def wait(self, interval: float | None = None) -> None:
+        """Block until the next call may go out, then count it as sent.
+
+        `interval` overrides the pacer's default spacing for this call alone (e.g. `0.0` for an interactive
+        edit sharing the host's cool-down with a background search); `_last` and `_not_before` are shared.
+        """
+        gap = self._interval if interval is None else max(interval, 0.0)
         me = _Waiter(next(self._arrivals), fetching_deck.get())
         with self._turns:
             self._queue.append(me)
         try:
-            while (remaining := self._turn(me)) is not None:
+            while (remaining := self._turn(me, gap)) is not None:
                 if remaining > 0:
                     self._sleep(remaining)
                     self._slot_opened()
@@ -500,11 +506,12 @@ class Pacer:
                     self._leave(me)
             raise
         # Outside the lock: the listener may take its own.
-        listener = self._on_grant
+        with self._turns:
+            listener = self._on_grant
         if listener is not None and (step := request_step.get()) is not None:
             listener(step)
 
-    def _turn(self, me: _Waiter) -> float | None:
+    def _turn(self, me: _Waiter, interval: float) -> float | None:
         """None once `me` has the slot, else how long it sleeps for it (0: it only waited for its turn)."""
         with self._turns:
             if self._sleeper is not None or self._best() is not me:
@@ -513,8 +520,8 @@ class Pacer:
                 return 0.0
             now = max(self._monotonic(), self._floor)
             ready = self._not_before
-            if self._last is not None:
-                ready = max(ready, self._last + self._interval)
+            if self._last is not None and interval > 0:
+                ready = max(ready, self._last + interval)
             remaining = ready - now
             if remaining > 0:
                 self._sleeper = me

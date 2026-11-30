@@ -450,11 +450,13 @@ class WebviewDriver:
         return self._window.events.loaded.wait(timeout_s)
 
     def configure(self) -> None:
-        """Let WebView2 offer to save the password, as Edge does (encrypted in the profile): signing in again
-        after the server ends the session is then one click."""
+        """Keep general autofill enabled, but disable password autosave: Edge's Save-Password bubble
+        (`PasswordBubbleViewBase`) on the frameless scan window crashes the shared `msedgewebview2.exe`
+        browser process on `Form.Close()`, blanking the main window too. Cardmarket's session cookie is
+        persisted separately in Credential Manager."""
 
         def apply(core: _DotNet) -> None:
-            core.Settings.IsPasswordAutosaveEnabled = True
+            core.Settings.IsPasswordAutosaveEnabled = False
             core.Settings.IsGeneralAutofillEnabled = True
 
         self._on_ui_thread(apply)
@@ -531,6 +533,12 @@ class WebviewDriver:
         return None
 
     def close(self) -> None:
+        native: Any = getattr(self._window, "native", None)
+        if native is not None and getattr(native, "Owner", None) is not None:
+            try:
+                self._on_ui_thread(lambda _core: setattr(native, "Owner", None))
+            except (BrowserError, LoadTimeout):
+                log.debug("could not clear scan window owner before close", exc_info=True)
         self._window.destroy()
 
     def _on_ui_thread(self, work: Callable[[_DotNet], None]) -> None:

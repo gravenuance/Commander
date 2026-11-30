@@ -94,35 +94,40 @@ class LimitGuard:
     more waiting.
     """
 
-    def __init__(self, pacer: Pacer, site: Site = Site.ARCHIDEKT) -> None:
+    def __init__(self, pacer: Pacer, site: Site = Site.ARCHIDEKT, *, interval: float | None = None) -> None:
         self.pacer = pacer
         self._site = site.value
+        self._interval = interval
         self._gave_up: RateLimitedError | None = None
+
+    @property
+    def gave_up(self) -> bool:
+        return self._gave_up is not None
 
     def send[T](self, send: Callable[[], T], target: str) -> T:
         """`send` is a fetcher read made with surface_rate_limit=True."""
         if self._gave_up is not None:
             raise RateLimitedError(str(self._gave_up), self._gave_up.retry_after)
         for attempt in range(RATE_LIMIT_RETRIES + 1):
-            self.pacer.wait()
+            self.pacer.wait(self._interval)
             started = time.perf_counter()
             try:
                 return send()
             except RateLimitedError as error:
+                pause = max(RATE_LIMIT_PAUSE_SECONDS, error.retry_after or 0.0)
+                self.pacer.cool_down(pause)
                 if attempt == RATE_LIMIT_RETRIES:
                     log.warning(
                         "%s answered 429 again for %s; no more requests are sent this run", self._site, target
                     )
                     self._gave_up = error
                     raise
-                pause = max(RATE_LIMIT_PAUSE_SECONDS, error.retry_after or 0.0)
                 log.warning(
                     "%s answered 429 (too many requests) for %s; waiting %.0fs before the next one",
                     self._site,
                     target,
                     pause,
                 )
-                self.pacer.cool_down(pause)
             finally:
                 log.debug("%s request %s took %.2fs", self._site, target, time.perf_counter() - started)
         raise AssertionError("unreachable: the last attempt raises")  # pragma: no cover

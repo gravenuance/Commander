@@ -94,7 +94,7 @@ class ArchidektClient:
         self._fetcher = fetcher
         self._base_url = base_url.rstrip("/")
         self._headers = auth_headers(token)
-        self._guard = LimitGuard(pacer or Pacer(0.0))
+        self._guard = LimitGuard(pacer or Pacer(0.0), interval=0.0)
 
     @property
     def signed_in(self) -> bool:

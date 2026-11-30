@@ -340,3 +340,70 @@ def test_setting_up_the_log_twice_keeps_one_file_handler(tmp_path: Path) -> None
     path = app.setup_logging(tmp_path, {}, settings)
     assert app.setup_logging(tmp_path, {}, settings) == path
     assert len(file_handlers()) == 1
+
+
+def test_webview_process_failure_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    handlers: list[object] = []
+
+    class FakeEvent:
+        def __iadd__(self, fn: object) -> Self:
+            handlers.append(fn)
+            return self
+
+    core = types.SimpleNamespace(ProcessFailed=FakeEvent())
+    window = types.SimpleNamespace(
+        native=types.SimpleNamespace(InvokeRequired=False, webview=types.SimpleNamespace(CoreWebView2=core))
+    )
+
+    assert app.watch_webview_process(window) is True
+    assert len(handlers) == 1
+    handler = handlers[0]
+    assert callable(handler)
+    with caplog.at_level(logging.ERROR, logger="commander.app"):
+        handler(
+            core,
+            types.SimpleNamespace(
+                ProcessFailedKind="BrowserProcessExited", Reason="Crashed", ExitCode=0x80000003
+            ),
+        )
+    assert any("BrowserProcessExited" in r.message and "Crashed" in r.message for r in caplog.records)
+
+
+def test_watch_webview_process_marshals_core_access_to_ui_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handlers: list[object] = []
+    on_ui = False
+
+    class FakeEvent:
+        def __iadd__(self, fn: object) -> Self:
+            handlers.append(fn)
+            return self
+
+    class GuardedWebView:
+        @property
+        def CoreWebView2(self) -> object:  # noqa: N802 - .NET's name
+            if not on_ui:
+                raise RuntimeError("CoreWebView2 accessed off UI thread")
+            return types.SimpleNamespace(ProcessFailed=FakeEvent())
+
+    class FakeNative:
+        IsHandleCreated = True
+        InvokeRequired = True
+        webview = GuardedWebView()
+
+        def Invoke(self, action: object) -> None:  # noqa: N802 - .NET's name
+            nonlocal on_ui
+            on_ui = True
+            assert callable(action)
+            action()
+
+    def passthrough(fn: object) -> object:
+        return fn
+
+    dotnet = types.ModuleType("System")
+    vars(dotnet)["Action"] = passthrough
+    monkeypatch.setitem(sys.modules, "System", dotnet)
+
+    assert app.watch_webview_process(types.SimpleNamespace(native=FakeNative())) is True
+    assert len(handlers) == 1

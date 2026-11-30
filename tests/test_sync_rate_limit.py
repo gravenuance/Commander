@@ -4,10 +4,12 @@ import threading
 from pathlib import Path
 
 import httpx
+import pytest
 
-from commander.archidekt import ArchidektClient
+from commander.archidekt import ArchidektClient, ArchidektError
+from commander.archidekt_edit import ArchidektEditor
 from commander.net import Fetcher, Pacer
-from commander.peersearch import RATE_LIMIT_PAUSE_SECONDS
+from commander.peersearch import RATE_LIMIT_PAUSE_SECONDS, SEARCH_INTERVAL_SECONDS
 from commander.store import Workspace
 from commander.sync import SyncStatus, sync_decks
 from conftest import FakeArchidekt, Json
@@ -100,3 +102,55 @@ def test_a_pull_that_meets_no_429_never_waits(tmp_path: Path, raw_deck: Json) ->
     statuses = limiting.pull(tmp_path)
     assert statuses == {FIRST_ID + n: SyncStatus.NEW for n in range(DECKS)}
     assert clock.sleeps == []
+
+
+def test_editor_reads_wait_a_minute_on_429_and_then_succeed(raw_deck: Json) -> None:
+    clock = Clock()
+    fake = FakeArchidekt()
+    fake.put({**raw_deck, "id": FIRST_ID, "name": "Inhibited Fury"})
+    first_429: float | None = None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal first_429
+        if request.url.path in (f"/api/decks/{FIRST_ID}/", "/api/cards/v2/"):
+            now = clock.now()
+            first_429 = now if first_429 is None else first_429
+            if now < first_429 + LIFTS_AFTER_SECONDS:
+                return httpx.Response(429)
+            if request.url.path == "/api/cards/v2/":
+                return httpx.Response(200, json={"results": [{"id": 4242, "uid": "uid-signet"}]})
+        return fake.handler(request)
+
+    pacer = Pacer(SEARCH_INTERVAL_SECONDS, sleep=clock.sleep, monotonic=clock.now)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        editor = ArchidektEditor(Fetcher(http, sleep=clock.sleep, jitter=lambda: 1.0), "tok", pacer=pacer)
+        assert editor.find_card("Arcane Signet", "cmr", "uid-signet") == 4242
+        live = editor.get_deck(FIRST_ID)
+    assert live.deck.id == FIRST_ID
+    assert RATE_LIMIT_PAUSE_SECONDS in clock.sleeps
+    # Editor calls use interval=0 so the second read does not wait SEARCH_INTERVAL_SECONDS after the first.
+    assert SEARCH_INTERVAL_SECONDS not in clock.sleeps
+
+
+def test_editor_write_429_cools_down_shared_pacer_without_retrying() -> None:
+    clock = Clock()
+    writes = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal writes
+        writes += 1
+        return httpx.Response(429)
+
+    pacer = Pacer(SEARCH_INTERVAL_SECONDS, sleep=clock.sleep, monotonic=clock.now)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        editor = ArchidektEditor(
+            Fetcher(http, sleep=clock.sleep, jitter=lambda: 1.0),
+            "tok",
+            pacer=pacer,
+        )
+        with pytest.raises(ArchidektError, match="limiting requests"):
+            editor.create_snapshot(FIRST_ID, "snap", "desc")
+    assert writes == 1
+    # A second caller sharing the same Archidekt pacer now waits out the 60s cool-down.
+    pacer.wait()
+    assert RATE_LIMIT_PAUSE_SECONDS in clock.sleeps

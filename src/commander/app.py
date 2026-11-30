@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from importlib import resources
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from commander import __version__
 from commander.applog import install_file_log
@@ -137,6 +137,42 @@ def window_failure(error: Exception, *, platform: str | None = None) -> WindowEr
     return WindowError(text)
 
 
+def watch_webview_process(window: object) -> bool:
+    """Subscribe to WebView2's `ProcessFailed` event so a browser or renderer crash reaches commander.log."""
+    native: Any = getattr(window, "native", None)
+    if native is None or not getattr(native, "IsHandleCreated", True):
+        return False
+
+    def on_failed(_sender: object, args: object) -> None:
+        log.error(
+            "WebView2 process failed: kind=%s, reason=%s, exit_code=%s",
+            getattr(args, "ProcessFailedKind", "?"),
+            getattr(args, "Reason", "?"),
+            getattr(args, "ExitCode", "?"),
+        )
+
+    attached = False
+
+    def attach() -> None:
+        nonlocal attached
+        webview_ctrl: Any = getattr(native, "webview", None)
+        core: Any = getattr(webview_ctrl, "CoreWebView2", None)
+        if core is None or not hasattr(core, "ProcessFailed"):
+            return
+        core.ProcessFailed += on_failed
+        attached = True
+
+    if getattr(native, "InvokeRequired", False):
+        from System import (  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
+            Action,  # pyright: ignore[reportUnknownVariableType]
+        )
+
+        native.Invoke(Action(attach))
+    else:
+        attach()
+    return attached
+
+
 def run_app(desk: Desk, *, storage: Path, debug: bool = False, gui: Backend | None = None) -> None:
     """Open the window and block until it closes; the window keeps its profile (HTTP cache, page storage) in
     `storage`, so card images load from disk after their first view. `gui` is the backend `window_backend`
@@ -168,6 +204,15 @@ def run_app(desk: Desk, *, storage: Path, debug: bool = False, gui: Backend | No
                 other.destroy()
 
     window.events.closed += on_closed
+    if gui != "qt" and hasattr(window.events, "loaded"):
+        attached = False
+
+        def on_loaded() -> None:
+            nonlocal attached
+            if not attached:
+                attached = watch_webview_process(window)
+
+        window.events.loaded += on_loaded
     log.info("window opened")
     # A packed exe unpacks its data to a folder, so the icon has a real path for the toolkit to load.
     with resources.as_file(resources.files("commander") / "web" / "commander.ico") as icon:

@@ -296,6 +296,7 @@ def meta_sources(
     rank: Callable[[int], int] | None = None,
     rank_changes: Callable[[Callable[[], None]], None] | None = None,
     on_send: Callable[[str], None] | None = None,
+    archidekt_pacer: Pacer | None = None,
 ) -> MetaSources:
     """TopDeck, Archidekt search, Moxfield search and Spellbook clients over one HTTP client, each at its own
     pace.
@@ -304,7 +305,7 @@ def meta_sources(
     lowest first (`Pacer.rank_by`); `rank_changes` is given the function to call whenever the ranking
     changes. `on_send` hears the step (`net.requests_for`) of each request as any of the pacers grants its
     slot."""
-    archidekt_pacer = pacer_factory(SEARCH_INTERVAL_SECONDS)
+    archidekt_pacer = archidekt_pacer or pacer_factory(SEARCH_INTERVAL_SECONDS)
     moxfield_pacer = pacer_factory(SEARCH_INTERVAL_SECONDS)
     spellbook_pacer = pacer_factory(META_REQUEST_INTERVAL_SECONDS)
     if on_send is not None:

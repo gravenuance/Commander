@@ -177,9 +177,9 @@ class CountingPacer(Pacer):
         super().__init__(0)
         self.waits = 0
 
-    def wait(self) -> None:
+    def wait(self, interval: float | None = None) -> None:
         self.waits += 1
-        super().wait()
+        super().wait(interval)
 
 
 def probe(
