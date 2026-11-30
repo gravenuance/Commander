@@ -86,6 +86,8 @@ class SyncServices:
     cache: Path
     now: Clock
     pacer_factory: Callable[[float], Pacer] = Pacer
+    # Optional host-wide Archidekt pacer shared with concurrent deck edits (Desk).
+    archidekt_pacer: Pacer | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -202,7 +204,11 @@ def run_sync(
                 log.warning("Archidekt login not usable: %s", login.problem)
                 warnings.append(f"Archidekt login not usable ({login.problem}): {PRIVATE_NOT_UPDATED}")
             results = sync_decks(
-                ArchidektClient(fetcher, token=login.token, pacer=services.pacer_factory(0.0)),
+                ArchidektClient(
+                    fetcher,
+                    token=login.token,
+                    pacer=services.archidekt_pacer or services.pacer_factory(0.0),
+                ),
                 workspace,
                 user,
                 force=options.force,
@@ -216,7 +222,11 @@ def run_sync(
                 stored.deck.needs_login for stored in _in_scope(workspace.load_all(), options.only)
             ):
                 warnings.append(f"Not signed in to Archidekt: {PRIVATE_NOT_UPDATED}")
-            labels = None if options.dry_run else _sync_labels(fetcher, workspace, login, warnings)
+            labels = (
+                None
+                if options.dry_run
+                else _sync_labels(fetcher, workspace, login, warnings, services.archidekt_pacer)
+            )
             cards = _card_status(cards_job, options)
             if options.dry_run:
                 return SyncOutcome(results, cards, labels, warnings=warnings)
@@ -382,7 +392,11 @@ def _sign_in(fetcher: Fetcher, user: str, services: SyncServices) -> _Login:
 
 
 def _sync_labels(
-    fetcher: Fetcher, workspace: Workspace, login: _Login, warnings: list[str]
+    fetcher: Fetcher,
+    workspace: Workspace,
+    login: _Login,
+    warnings: list[str],
+    pacer: Pacer | None = None,
 ) -> list[tuple[str, str]] | None:
     """Keep the account's card labels for the app (ADR 0012); None when not signed in or the read fails."""
     if login.problem is not None:
@@ -391,7 +405,7 @@ def _sync_labels(
     if login.token is None:
         return None
     try:
-        labels = ArchidektEditor(fetcher, login.token).account_labels()
+        labels = ArchidektEditor(fetcher, login.token, pacer=pacer).account_labels()
     except (AuthError, NetworkError, ArchidektError) as error:
         warnings.append(f"card labels not refreshed: {error}")
         return None
@@ -499,6 +513,7 @@ def _start_meta(
         rank=lambda deck_id: next_up.rank(deck_id, order),
         rank_changes=next_up.watch,
         on_send=phases.sending,
+        archidekt_pacer=services.archidekt_pacer,
     )
     tournaments = start_tournament_refresh(
         (s.deck for s in waiting), sources, now=services.now, on_progress=phases.start, on_done=phases.done

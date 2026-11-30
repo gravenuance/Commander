@@ -36,7 +36,8 @@ from commander.jsonshape import (
     str_list,
 )
 from commander.models import DONT_HAVE_LABEL, GETTING_LABEL, Deck
-from commander.net import Fetcher, HttpStatusError
+from commander.net import Fetcher, HttpStatusError, Pacer
+from commander.peersearch import RATE_LIMIT_PAUSE_SECONDS, LimitGuard
 
 log = logging.getLogger(__name__)
 
@@ -216,14 +217,28 @@ class ArchidektAuth:
 class ArchidektEditor:
     """Deck reads and writes for one access token (None reads public decks only)."""
 
-    def __init__(self, fetcher: Fetcher, token: str | None, base_url: str = API_BASE) -> None:
+    def __init__(
+        self,
+        fetcher: Fetcher,
+        token: str | None,
+        base_url: str = API_BASE,
+        *,
+        pacer: Pacer | None = None,
+    ) -> None:
         self._fetcher = fetcher
         self._headers = auth_headers(token)
         self._base_url = base_url.rstrip("/")
+        # Interactive edits share the host's cool-down without adding a search-paced delay when idle.
+        self._guard = LimitGuard(pacer or Pacer(0.0), interval=0.0)
 
     def get_deck(self, deck_id: int) -> LiveDeck:
         try:
-            raw = self._fetcher.get_json(f"{self._base_url}/decks/{deck_id}/", headers=self._headers)
+            raw = self._guard.send(
+                lambda: self._fetcher.get_json(
+                    f"{self._base_url}/decks/{deck_id}/", headers=self._headers, surface_rate_limit=True
+                ),
+                f"deck {deck_id}",
+            )
         except HttpStatusError as error:
             # Without a token a 401/403 is the deck being private, which the status error already says.
             if self._headers is not None:
@@ -239,7 +254,10 @@ class ArchidektEditor:
         if not name or len(name) > MAX_NAME_LENGTH:
             raise ValueError(f"card name must be 1-{MAX_NAME_LENGTH} characters")
         params: dict[str, str | int] = {"name": name, "exact": "", "edition": set_code}
-        raw = self._fetcher.get_json(f"{self._base_url}/cards/v2/", params)
+        raw = self._guard.send(
+            lambda: self._fetcher.get_json(f"{self._base_url}/cards/v2/", params, surface_rate_limit=True),
+            f"card {name}",
+        )
         try:
             for index, item in enumerate(req_list(as_object(raw, "cards"), "results", "cards")):
                 card = as_object(item, f"cards.results[{index}]")
@@ -254,7 +272,12 @@ class ArchidektEditor:
         if self._headers is None:
             raise SignInRequiredError("reading your labels needs an Archidekt login")
         try:
-            raw = self._fetcher.get_json(f"{self._base_url}/decks/colorTags/", headers=self._headers)
+            raw = self._guard.send(
+                lambda: self._fetcher.get_json(
+                    f"{self._base_url}/decks/colorTags/", headers=self._headers, surface_rate_limit=True
+                ),
+                "account labels",
+            )
         except HttpStatusError as error:
             raise_if_unauthorized(error)
             raise
@@ -275,6 +298,7 @@ class ArchidektEditor:
     def _write(self, method: str, path: str, payload: object) -> None:
         if self._headers is None:
             raise SignInRequiredError("saving needs an Archidekt login")
+        self._guard.pacer.wait(0.0)
         try:
             self._fetcher.send(method, self._base_url + path, payload, headers=self._headers)
         except HttpStatusError as error:
@@ -286,6 +310,7 @@ class ArchidektEditor:
             if error.status == _BAD_REQUEST:
                 raise ArchidektError(f"Archidekt rejected the change (HTTP 400): {error.detail}") from None
             if error.status == _TOO_MANY:
+                self._guard.pacer.cool_down(RATE_LIMIT_PAUSE_SECONDS)
                 raise ArchidektError(
                     "Archidekt is limiting requests; wait a few minutes and try again"
                 ) from None

@@ -120,6 +120,7 @@ from commander.metajson import report_json
 from commander.metapanel import combo_groups, key_card_rows, stopper_rows, untouched
 from commander.models import CEDH_BRACKET, Deck
 from commander.net import Fetcher, LazyClient, NetworkError, Pacer
+from commander.peersearch import SEARCH_INTERVAL_SECONDS
 from commander.previews import PREVIEWS_FILE, PreviewFit, fitting_previews, local_day, read_previews
 from commander.profileedit import save_settings
 from commander.spellbook import FRESH_FOR, BracketEstimate, SpellbookClient
@@ -384,6 +385,8 @@ class Desk:
         self._updater = updater or Updater(client_factory, __version__, running_exe())
         self._quit_app = quit_app
         self._pacer_factory = pacer_factory
+        # One Archidekt pacer shared by syncs and interactive deck edits so 429 cool-downs apply to both.
+        self._archidekt_pacer = pacer_factory(SEARCH_INTERVAL_SECONDS)
         # Runs the sync off the window's thread; tests run it inline.
         self._background: Callable[[Callable[[], None]], object] = background or _sync_thread
         self._workspace = Workspace(settings.workspace)
@@ -751,7 +754,12 @@ class Desk:
 
     def _run_sync(self, user: str, priority: FetchPriority, only: frozenset[int] | None) -> None:
         services = SyncServices(
-            self._client_factory, self._token_store, self._settings.cache, self._now, self._pacer_factory
+            self._client_factory,
+            self._token_store,
+            self._settings.cache,
+            self._now,
+            self._pacer_factory,
+            archidekt_pacer=self._archidekt_pacer,
         )
         with self._sync_lock:
             started_at = self._sync.started_at
@@ -1654,7 +1662,7 @@ class Desk:
             # A preview reads the deck; a public one needs no login, a private one does.
             token = auth.access_token(user) if auth.has_login(user) else None
             preview = preview_board(
-                ArchidektEditor(fetcher, token),
+                ArchidektEditor(fetcher, token, pacer=self._archidekt_pacer),
                 stored,
                 db,
                 user=user,
@@ -1860,7 +1868,12 @@ class Desk:
 
     def _meta_sources(self, http: "httpx.Client | LazyClient") -> MetaSources:
         return meta_sources(
-            http, self._pacer_factory, self._settings.user or "", self._settings.meta, self._settings.cache
+            http,
+            self._pacer_factory,
+            self._settings.user or "",
+            self._settings.meta,
+            self._settings.cache,
+            archidekt_pacer=self._archidekt_pacer,
         )
 
     def _stored(self, deck_id: int) -> StoredDeck:
@@ -1880,7 +1893,9 @@ class Desk:
     def _editor(self, http: "httpx.Client", user: str) -> ArchidektEditor:
         """An Archidekt editor signed in as the user; the sign-in must be on file."""
         fetcher = Fetcher(http)
-        return ArchidektEditor(fetcher, ArchidektAuth(fetcher, self._token_store).access_token(user))
+        return ArchidektEditor(
+            fetcher, ArchidektAuth(fetcher, self._token_store).access_token(user), pacer=self._archidekt_pacer
+        )
 
     @contextmanager
     def _db(self) -> Generator[CardDb]:

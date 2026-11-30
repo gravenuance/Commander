@@ -94,9 +94,10 @@ class LimitGuard:
     more waiting.
     """
 
-    def __init__(self, pacer: Pacer, site: Site = Site.ARCHIDEKT) -> None:
+    def __init__(self, pacer: Pacer, site: Site = Site.ARCHIDEKT, *, interval: float | None = None) -> None:
         self.pacer = pacer
         self._site = site.value
+        self._interval = interval
         self._gave_up: RateLimitedError | None = None
 
     def send[T](self, send: Callable[[], T], target: str) -> T:
@@ -104,7 +105,7 @@ class LimitGuard:
         if self._gave_up is not None:
             raise RateLimitedError(str(self._gave_up), self._gave_up.retry_after)
         for attempt in range(RATE_LIMIT_RETRIES + 1):
-            self.pacer.wait()
+            self.pacer.wait(self._interval)
             started = time.perf_counter()
             try:
                 return send()
