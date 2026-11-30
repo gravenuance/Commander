@@ -333,12 +333,23 @@ class TestOnTheUiThread:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         native = FakeNative(on_ui=True)
+        native.core.Settings.IsPasswordAutosaveEnabled = True
 
         self.driver(native, monkeypatch).configure()
 
         assert native.invokes == 0
-        assert native.core.Settings.IsPasswordAutosaveEnabled is True
+        # Password autosave stays off so Edge's Save-Password bubble never crashes WebView2 on close.
+        assert native.core.Settings.IsPasswordAutosaveEnabled is False
         assert native.core.Settings.IsGeneralAutofillEnabled is True
+
+    def test_close_clears_owner_before_destroying_the_window(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        native = FakeNative(on_ui=True)
+        vars(native)["Owner"] = object()
+        driver = self.driver(native, monkeypatch)
+
+        driver.close()
+
+        assert getattr(native, "Owner", None) is None
 
     def test_a_call_made_from_another_thread_is_marshalled_to_the_ui_thread(
         self, monkeypatch: pytest.MonkeyPatch
