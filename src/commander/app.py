@@ -140,9 +140,7 @@ def window_failure(error: Exception, *, platform: str | None = None) -> WindowEr
 def watch_webview_process(window: object) -> bool:
     """Subscribe to WebView2's `ProcessFailed` event so a browser or renderer crash reaches commander.log."""
     native: Any = getattr(window, "native", None)
-    webview_ctrl: Any = getattr(native, "webview", None)
-    core: Any = getattr(webview_ctrl, "CoreWebView2", None)
-    if core is None or not hasattr(core, "ProcessFailed"):
+    if native is None or not getattr(native, "IsHandleCreated", True):
         return False
 
     def on_failed(_sender: object, args: object) -> None:
@@ -153,8 +151,16 @@ def watch_webview_process(window: object) -> bool:
             getattr(args, "ExitCode", "?"),
         )
 
+    attached = False
+
     def attach() -> None:
+        nonlocal attached
+        webview_ctrl: Any = getattr(native, "webview", None)
+        core: Any = getattr(webview_ctrl, "CoreWebView2", None)
+        if core is None or not hasattr(core, "ProcessFailed"):
+            return
         core.ProcessFailed += on_failed
+        attached = True
 
     if getattr(native, "InvokeRequired", False):
         from System import (  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
@@ -164,7 +170,7 @@ def watch_webview_process(window: object) -> bool:
         native.Invoke(Action(attach))
     else:
         attach()
-    return True
+    return attached
 
 
 def run_app(desk: Desk, *, storage: Path, debug: bool = False, gui: Backend | None = None) -> None:
@@ -198,7 +204,7 @@ def run_app(desk: Desk, *, storage: Path, debug: bool = False, gui: Backend | No
                 other.destroy()
 
     window.events.closed += on_closed
-    if gui is None and hasattr(window.events, "loaded"):
+    if gui != "qt" and hasattr(window.events, "loaded"):
         attached = False
 
         def on_loaded() -> None:

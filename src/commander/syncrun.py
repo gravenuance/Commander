@@ -265,6 +265,10 @@ def run_sync(
                 wait([previews_job])
             _settle_tournaments(meta)
             raise
+        finally:
+            if services.archidekt_pacer is not None:
+                services.archidekt_pacer.on_grant(None)
+                services.archidekt_pacer.rank_by(None)
     return SyncOutcome(
         results,
         cards,

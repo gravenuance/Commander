@@ -367,3 +367,40 @@ def test_webview_process_failure_is_logged(caplog: pytest.LogCaptureFixture) -> 
             ),
         )
     assert any("BrowserProcessExited" in r.message and "Crashed" in r.message for r in caplog.records)
+
+
+def test_watch_webview_process_marshals_core_access_to_ui_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handlers: list[object] = []
+    on_ui = False
+
+    class FakeEvent:
+        def __iadd__(self, fn: object) -> Self:
+            handlers.append(fn)
+            return self
+
+    class GuardedWebView:
+        @property
+        def CoreWebView2(self) -> object:  # noqa: N802 - .NET's name
+            if not on_ui:
+                raise RuntimeError("CoreWebView2 accessed off UI thread")
+            return types.SimpleNamespace(ProcessFailed=FakeEvent())
+
+    class FakeNative:
+        IsHandleCreated = True
+        InvokeRequired = True
+        webview = GuardedWebView()
+
+        def Invoke(self, action: object) -> None:  # noqa: N802 - .NET's name
+            nonlocal on_ui
+            on_ui = True
+            assert callable(action)
+            action()
+
+    dotnet = types.ModuleType("System")
+    vars(dotnet)["Action"] = lambda fn: fn
+    monkeypatch.setitem(sys.modules, "System", dotnet)
+
+    assert app.watch_webview_process(types.SimpleNamespace(native=FakeNative())) is True
+    assert len(handlers) == 1

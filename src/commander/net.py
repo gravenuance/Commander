@@ -459,14 +459,15 @@ class Pacer:
         self._rank: Callable[[int], int] | None = None
         self._on_grant: Callable[[str], None] | None = None
 
-    def on_grant(self, listener: Callable[[str], None]) -> None:
+    def on_grant(self, listener: Callable[[str], None] | None) -> None:
         """Tell `listener` the step (`requests_for`) of each call as `wait` grants it its slot, so a caller
         can show which request is going out and not only which ones queue; calls naming no step are not
-        announced. Set before the first call."""
-        self._on_grant = listener
+        announced. Pass None to clear."""
+        with self._turns:
+            self._on_grant = listener
 
-    def rank_by(self, rank: Callable[[int], int]) -> None:
-        """Serve the waiting decks by `rank`, lowest first, read afresh as each slot opens."""
+    def rank_by(self, rank: Callable[[int], int] | None) -> None:
+        """Serve the waiting decks by `rank`, lowest first, read afresh as each slot opens. None clears."""
         with self._turns:
             self._rank = rank
 
@@ -505,7 +506,8 @@ class Pacer:
                     self._leave(me)
             raise
         # Outside the lock: the listener may take its own.
-        listener = self._on_grant
+        with self._turns:
+            listener = self._on_grant
         if listener is not None and (step := request_step.get()) is not None:
             listener(step)
 

@@ -298,6 +298,8 @@ class ArchidektEditor:
     def _write(self, method: str, path: str, payload: object) -> None:
         if self._headers is None:
             raise SignInRequiredError("saving needs an Archidekt login")
+        if self._guard.gave_up:
+            raise ArchidektError("Archidekt is limiting requests; wait a few minutes and try again")
         self._guard.pacer.wait(0.0)
         try:
             self._fetcher.send(method, self._base_url + path, payload, headers=self._headers)

@@ -1003,9 +1003,9 @@ def test_the_archidekt_requests_of_every_deck_name_the_deck_even_from_the_thread
     asked_for: list[int | None] = []
 
     class NamingPacer(Pacer):
-        def wait(self) -> None:
+        def wait(self, interval: float | None = None) -> None:
             asked_for.append(fetching_deck.get())
-            super().wait()
+            super().wait(interval)
 
     def real_sources(*_: object, **__: object) -> MetaSources:
         client = httpx.Client(transport=httpx.MockTransport(rig.archidekt.handler))
