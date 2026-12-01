@@ -176,3 +176,47 @@ def test_saving_a_deck_refreshes_considering_from_cached_peers(env: Env, raw_dec
         "applied",
         "already in the deck",
     )
+
+
+def test_saving_a_deck_preserves_estimated_bracket_for_cached_peers(env: Env, raw_deck: Json) -> None:
+    # When Archidekt has no manual bracket, sync caches peer pools under the Spellbook estimate; saving
+    # changes the card list (invalidating the estimate cache key) and must still reuse that bracket.
+    raw_deck["edhBracket"] = None
+    env.fake.put(raw_deck)
+    peers: list[Json] = []
+    for peer_id in (20011, 20012, 20013):
+        peer = {
+            **raw_deck,
+            "id": peer_id,
+            "owner": {"id": peer_id, "username": f"other{peer_id}"},
+            "name": f"Peer {peer_id}",
+            "edhBracket": 5,
+            "cards": list(raw_deck["cards"]),
+        }
+        env.fake.put(peer)
+        peers.append(
+            {
+                "id": peer_id,
+                "name": peer["name"],
+                "owner": peer["owner"],
+                "updatedAt": "2026-10-14T12:00:00.000000Z",
+                "viewCount": 500,
+                "edhBracket": 5,
+                "deckFormat": 3,
+                "size": 100,
+                "private": False,
+                "unlisted": False,
+                "theorycrafted": False,
+            }
+        )
+    env.fake.peer_page = deck_page(peers)
+    desk = signed_in(env)
+    desk.propose(DECK, "Arcane Signet")
+    desk.decide(DECK, card_id(desk, "Arcane Signet"), "add", "Disruptor Flute", "")
+
+    saved = desk.commit(DECK, str(desk.preview(DECK)["stamp"]))
+
+    assert (saved["saved"], saved["applied"]) == (True, ["Arcane Signet"])
+    cards = {str(c["name"]): c for c in cast("list[Json]", desk.deck(DECK)["cards"])}
+    assert cards["Disruptor Flute"]["status"] == "open"
+    assert cards["Disruptor Flute"]["origin"] == "archidekt decks"

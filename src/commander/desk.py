@@ -1714,6 +1714,7 @@ class Desk:
                 return {"error": "The board changed after the preview; open Review again before saving."}
             with self._service_and_db(stored) as (service, db), self._client_factory() as http:
                 editor = self._editor(http, user)
+                estimated = self._floor(stored.deck)
                 saved = save_board(
                     editor,
                     self._workspace,
@@ -1723,10 +1724,10 @@ class Desk:
                     user=user,
                     actor=Actor.YOU,
                     now=self._now,
-                    estimated=self._floor(stored.deck),
+                    estimated=estimated,
                 )
                 if saved.result is not None or saved.applied:
-                    self._refresh_considering(deck_id, db)
+                    self._refresh_considering(deck_id, db, fallback_bracket=estimated)
         result = saved.result
         _log_save(deck_id, saved)
         view = _resolution_json(saved.resolution)
@@ -1737,11 +1738,14 @@ class Desk:
         view["applied"] = list(saved.applied)
         return view
 
-    def _refresh_considering(self, deck_id: int, db: CardDb) -> None:
+    def _refresh_considering(self, deck_id: int, db: CardDb, *, fallback_bracket: int | None = None) -> None:
         """Update Considering from cached meta and peer pools after a save rewrote deck.json."""
         try:
             updated = self._stored(deck_id)
-            current = StoredDeck(updated.folder, self._effective(updated.deck))
+            effective = self._effective(updated.deck)
+            if effective.bracket is None and fallback_bracket is not None:
+                effective = replace(effective, bracket=fallback_bracket)
+            current = StoredDeck(updated.folder, effective)
             if not current.deck.commanders:
                 board_service = BoardService(current.folder, current.deck, db, now=self._now)
                 board_service.close_held()
