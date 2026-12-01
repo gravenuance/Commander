@@ -18,6 +18,7 @@ function setupTopdeck() {
     $("topdeck-key").value = "";
     $("topdeck-open").focus();
   });
+  closeOnBackdrop($("topdeck-dialog"), () => !$("topdeck-save").disabled && $("topdeck-key").value === "");
 }
 
 async function openTopdeck() {

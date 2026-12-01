@@ -139,3 +139,138 @@ def test_a_save_that_empties_the_queue_does_not_leave_focus_on_the_disabled_revi
     return { focus: document.activeElement.id, disabled: $("review").disabled };
     """)
     assert seen == {"focus": "main", "disabled": True}
+
+
+def test_review_dialog_closes_on_backdrop_click_only_when_idle_and_outside_its_box() -> None:
+    seen = page("""
+    setupReview();
+    const dialog = $("review-dialog");
+    const rect = { left: 100, top: 100, right: 400, bottom: 300, width: 300, height: 200 };
+    dialog.getBoundingClientRect = () => rect;
+    dialog.showModal();
+    state.busy = true;
+    await fire(dialog, "click", { clientX: 10, clientY: 10 });
+    const whileBusy = dialog.open;
+    state.busy = false;
+    await fire(dialog, "click", { clientX: 200, clientY: 200 });
+    const insideBox = dialog.open;
+    await fire(dialog, "click", { clientX: 10, clientY: 10 });
+    return { whileBusy, insideBox, onBackdrop: dialog.open };
+    """)
+    assert seen == {"whileBusy": True, "insideBox": True, "onBackdrop": False}
+
+
+def test_expired_login_during_preview_offers_sign_in_again_and_retries_without_losing_the_deck() -> None:
+    seen = page("""
+    setupAccount();
+    setupReview();
+    accountState.active = true;
+    accountState.user = "TESTER";
+    accountState.signedIn = true;
+    state.current = 42;
+    state.view = { short: "Magda" };
+    let attempts = 0;
+    stub.preview = async () => {
+      attempts++;
+      if (attempts === 1) {
+        return {
+          error: "the saved Archidekt login has expired. Sign in to Archidekt.",
+          signInRequired: true,
+        };
+      }
+      return { deck: 42, changes: [{ mark: "+", text: "+ Arcane Signet" }], problems: [], warnings: [],
+        skipped: [], done: [], nothingToSend: null, before: 100, after: 100, bracket: null, stamp: "fresh" };
+    };
+    stub.sign_in = async (user, password) => ({
+      user, signedIn: true, sync: { running: false, progress: "", summary: "", failed: false, decks: {} },
+    });
+    await openReview();
+    const onError = {
+      signInHidden: $("review-signin").hidden,
+      saveHidden: $("review-save").hidden,
+      error: $("review-error").textContent,
+    };
+    await fire($("review-signin"), "click");
+    const signInOpened = $("signin-dialog").open;
+    $("signin-password").value = "pw";
+    await fire($("signin-form"), "submit");
+    await settle();
+    return {
+      onError,
+      signInOpened,
+      signInClosed: !$("signin-dialog").open,
+      current: state.current,
+      attempts,
+      saveText: $("review-save").textContent,
+      saveHidden: $("review-save").hidden,
+      signInHidden: $("review-signin").hidden,
+      stamp: $("review-save").dataset.stamp,
+    };
+    """)
+    assert seen == {
+        "onError": {
+            "signInHidden": False,
+            "saveHidden": True,
+            "error": "the saved Archidekt login has expired. Sign in to Archidekt.",
+        },
+        "signInOpened": True,
+        "signInClosed": True,
+        "current": 42,
+        "attempts": 2,
+        "saveText": "Save 1 change to Archidekt",
+        "saveHidden": False,
+        "signInHidden": True,
+        "stamp": "fresh",
+    }
+
+
+def test_expired_login_during_commit_offers_sign_in_again_and_retries_the_save() -> None:
+    seen = page("""
+    setupAccount();
+    setupReview();
+    accountState.active = true;
+    accountState.user = "TESTER";
+    accountState.signedIn = true;
+    state.current = 42;
+    state.view = { short: "Magda" };
+    let saves = 0;
+    stub.commit = async () => {
+      saves++;
+      if (saves === 1) {
+        return {
+          error: "the saved Archidekt login has expired. Sign in to Archidekt.",
+          signInRequired: true,
+        };
+      }
+      return { saved: true, changes: [1], mismatches: [], warnings: [], applied: ["Arcane Signet"] };
+    };
+    stub.sign_in = async (user) => ({
+      user, signedIn: true, sync: { running: false, progress: "", summary: "", failed: false, decks: {} },
+    });
+    stub.decks = async () => ({ decks: [{ id: 42, short: "Magda", name: "Magda", queued: 0 }] });
+    stub.deck = async () => ({ id: 42, short: "Magda", name: "Magda", url: "https://archidekt.com/decks/42",
+      bracket: null, effectiveBracket: null, archetype: "", tags: [], leanings: [], pending: 0, stats: null,
+      grid: [], cards: [], activity: [], stamp: "s", previews: 0 });
+    $("review-dialog").showModal();
+    $("review-save").dataset.stamp = "stamp";
+    await saveChanges();
+    const offered = !$("review-signin").hidden && $("review-save").hidden;
+    await fire($("review-signin"), "click");
+    $("signin-password").value = "pw";
+    await fire($("signin-form"), "submit");
+    await settle();
+    return {
+      offered,
+      saves,
+      current: state.current,
+      reviewClosed: !$("review-dialog").open,
+      status: $("status-text").textContent,
+    };
+    """)
+    assert seen == {
+        "offered": True,
+        "saves": 2,
+        "current": 42,
+        "reviewClosed": True,
+        "status": "Saved 1 change to Archidekt. Restore point in Activity.",
+    }

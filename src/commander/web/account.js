@@ -13,23 +13,49 @@ const SYNC_TIP = "Pull your decks, then refresh the meta and ideas";
 const NO_ACCOUNT_NOTE = "Sign in to sync";
 const ACCOUNT_FAILED_NOTE = "Could not read the account; see the log";
 
+// Context for the currently open sign-in dialog: whether closing or signing back in as the same user
+// keeps the current view intact, what to run on success, and the initial username for unsaved-input checks.
+const signInContext = { keepSession: false, onSignedIn: null, initialUser: "", opener: null };
+
+function hasUnsavedSignIn() {
+  return $("signin-password").value !== "" || $("signin-user").value !== signInContext.initialUser;
+}
+
 function setupAccount() {
-  $("sign-in").addEventListener("click", openSignIn);
+  $("sign-in").addEventListener("click", () => openSignIn());
   $("sign-out").addEventListener("click", signOut);
   $("sync-decks").addEventListener("click", startSync);
   $("no-decks-sync").addEventListener("click", startSync);
   $("signin-cancel").addEventListener("click", () => $("signin-dialog").close());
-  $("signed-out-sign-in").addEventListener("click", openSignIn);
-  // Not now, Escape and every other way out land here: without a sign-in the page shows no one.
+  $("signed-out-sign-in").addEventListener("click", () => openSignIn());
+  // Not now, Escape and every other way out land here: without a sign-in the page shows no one,
+  // unless the dialog was opened over an active session (expired token / re-auth from Review).
   $("signin-dialog").addEventListener("close", () => {
-    if (accountState.active && accountState.signedIn) return;
+    const { keepSession, opener } = signInContext;
+    Object.assign(signInContext, { keepSession: false, onSignedIn: null, opener: null });
+    if (accountState.active && (accountState.signedIn || keepSession)) {
+      if (opener && opener.isConnected) opener.focus();
+      return;
+    }
     showSignedOut();
     $("signed-out-sign-in").focus();
   });
+  closeOnBackdrop($("signin-dialog"), () => !$("signin-submit").disabled && !hasUnsavedSignIn());
   $("signin-form").addEventListener("submit", (event) => {
     event.preventDefault();
     signIn();
   });
+}
+
+// Verifies the saved Archidekt login at startup without blocking local decks or failing offline.
+async function checkStartupLogin() {
+  const epoch = accountState.epoch;
+  try {
+    const answer = await window.pywebview.api.check_login();
+    if (pageUserGone(epoch) || !answer || answer.error || !answer.expired) return;
+    if (document.querySelector("dialog[open]")) return;
+    openSignIn({ reason: answer.reason || "Your Archidekt login has expired.", keepSession: true });
+  } catch { /* startup check is advisory; offline or missing bridge leaves local decks usable */ }
 }
 
 async function loadAccount() {
@@ -128,12 +154,20 @@ function showSignedOut() {
   paintSignedOut();
 }
 
-function openSignIn() {
-  $("signin-user").value = accountState.user || "";
+function openSignIn({ reason = "", keepSession = false, onSignedIn = null } = {}) {
+  const initialUser = accountState.user || "";
+  Object.assign(signInContext, {
+    keepSession,
+    onSignedIn,
+    initialUser,
+    opener: keepSession ? document.activeElement : null,
+  });
+  $("signin-user").value = initialUser;
   $("signin-password").value = "";
-  $("signin-error").hidden = true;
+  $("signin-error").textContent = reason;
+  $("signin-error").hidden = !reason;
   $("signin-dialog").showModal();
-  (accountState.user ? $("signin-password") : $("signin-user")).focus();
+  (initialUser ? $("signin-password") : $("signin-user")).focus();
 }
 
 async function signIn() {
@@ -141,6 +175,8 @@ async function signIn() {
   const password = $("signin-password");
   submit.disabled = true;
   $("signin-error").hidden = true;
+  const previousUser = accountState.user;
+  const { keepSession, onSignedIn } = signInContext;
   try {
     const answer = await window.pywebview.api.sign_in($("signin-user").value, password.value);
     if (answer.error) {
@@ -149,8 +185,22 @@ async function signIn() {
       password.focus();
       return;
     }
+    const sameUser = Boolean(
+      keepSession && previousUser && answer.user && answer.user.toLowerCase() === previousUser.toLowerCase(),
+    );
+    // Clear opener before close so the close handler does not steal focus from the retry or deck list.
+    signInContext.opener = null;
+    if (sameUser) {
+      accountState.active = true;
+      $("signed-out").hidden = true;
+      renderAccount(answer);
+      $("signin-dialog").close();
+      if (onSignedIn) await onSignedIn(true);
+      return;
+    }
     enterAccount(answer);
     $("signin-dialog").close();
+    if (onSignedIn) await onSignedIn(false);
     await showAccountDecks();
     // The dialog's opener is hidden by now, so focus would fall to the page body.
     ($("deck-list").querySelector(".deck-button") ?? $("sync-decks")).focus();

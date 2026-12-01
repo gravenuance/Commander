@@ -34,6 +34,20 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+// Closes a modal <dialog> on a click outside its box (its backdrop), unless `canClose` says not to
+// (running work or unsaved input).
+function closeOnBackdrop(dialog, canClose = () => true) {
+  dialog.addEventListener("click", (event) => {
+    if (event.target !== dialog || !canClose()) return;
+    const rect = dialog.getBoundingClientRect();
+    const hasBox = rect.width > 0 && rect.height > 0;
+    const inside = hasBox
+      && event.clientX >= rect.left && event.clientX <= rect.right
+      && event.clientY >= rect.top && event.clientY <= rect.bottom;
+    if (!inside) dialog.close();
+  });
+}
+
 // Moves a node only when it is out of place, so focus inside an unchanged node survives a refresh.
 function place(list, node, index) {
   if (list.children[index] !== node) list.insertBefore(node, list.children[index] || null);
@@ -77,6 +91,7 @@ function checkAnswer(answer) {
     const refusal = new Error(answer.error);
     // The status line shows it and the app's log has it, so it is not a page error.
     refusal.fromBridge = true;
+    refusal.signInRequired = Boolean(answer.signInRequired);
     throw refusal;
   }
   return answer;

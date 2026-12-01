@@ -499,6 +499,12 @@ function setupBuyCountries() {
   const picker = $("buy-picker");
   $("buy-countries").addEventListener("click", toggleBuyCountries);
   picker.addEventListener("keydown", moveInBuyCountries);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || $("buy-countries-menu").hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeBuyCountries(picker.contains(document.activeElement));
+  }, true);
   document.addEventListener("mousedown", (event) => {
     if (!picker.contains(event.target)) closeBuyCountries(false);
   });
@@ -816,6 +822,7 @@ function setupBuyCart() {
     buyState.confirming = null;
     $("buy-cart").focus();
   });
+  closeOnBackdrop(dialog);
 }
 
 const buyCartCards = (detail) => detail.shipments

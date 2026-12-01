@@ -5,13 +5,21 @@ const SAVED_MS = 12000;
 
 /* Review and save */
 
+// Which review step failed with an expired login ("preview" or "save"), to retry after signing in again.
+let reviewRetry = null;
+
 function setupReview() {
   const dialog = $("review-dialog");
   $("review").addEventListener("click", openReview);
   $("review-cancel").addEventListener("click", () => dialog.close());
+  $("review-signin").addEventListener("click", signInAndRetryReview);
   $("review-save").addEventListener("click", saveChanges);
   dialog.addEventListener("cancel", (event) => { if (state.busy) event.preventDefault(); });
-  dialog.addEventListener("close", () => $("review").focus());
+  dialog.addEventListener("close", () => {
+    reviewRetry = null;
+    $("review").focus();
+  });
+  closeOnBackdrop(dialog, () => !state.busy);
 }
 
 function busy(text) {
@@ -19,14 +27,42 @@ function busy(text) {
   $("review-busy").hidden = !text;
   $("review-busy-text").textContent = text || "";
   $("review-save").disabled = state.busy;
+  $("review-signin").disabled = state.busy;
   $("review-cancel").disabled = state.busy;
 }
 
 // The modal dialog covers the status line, so a refusal is repeated inside it.
-function showReviewError(error) {
+function showReviewError(error, retryAction = null) {
   const problem = $("review-error");
   problem.textContent = error instanceof Error ? error.message : String(error);
   problem.hidden = false;
+  const needsSignIn = Boolean(retryAction && error && error.signInRequired);
+  reviewRetry = needsSignIn ? retryAction : null;
+  $("review-signin").hidden = !needsSignIn;
+  $("review-save").hidden = needsSignIn;
+  if (needsSignIn) $("review-signin").focus();
+}
+
+function clearReviewSignIn() {
+  reviewRetry = null;
+  $("review-signin").hidden = true;
+  $("review-save").hidden = false;
+}
+
+function signInAndRetryReview() {
+  openSignIn({
+    keepSession: true,
+    onSignedIn: async (sameUser) => {
+      const action = reviewRetry;
+      clearReviewSignIn();
+      if (!sameUser) {
+        $("review-dialog").close();
+        return;
+      }
+      if (action === "preview") await loadReviewPreview();
+      else if (action === "save") await saveChanges();
+    },
+  });
 }
 
 function showResolution(result) {
@@ -71,8 +107,16 @@ async function openReview() {
   $("review-size").textContent = "";
   const save = $("review-save");
   save.textContent = "Save to Archidekt";
+  clearReviewSignIn();
   $("review-error").hidden = true;
   dialog.showModal();
+  await loadReviewPreview();
+}
+
+async function loadReviewPreview() {
+  const save = $("review-save");
+  clearReviewSignIn();
+  $("review-error").hidden = true;
   busy("Checking the deck on Archidekt…");
   try {
     const result = await api("preview", state.current);
@@ -90,11 +134,12 @@ async function openReview() {
   } catch (error) {
     busy("");
     save.disabled = true;
-    showReviewError(error);
+    showReviewError(error, "preview");
   }
 }
 
 async function saveChanges() {
+  clearReviewSignIn();
   $("review-error").hidden = true;
   busy("Saving to Archidekt…");
   try {
@@ -123,6 +168,6 @@ async function saveChanges() {
     await refresh();
   } catch (error) {
     busy("");
-    showReviewError(error);
+    showReviewError(error, "save");
   }
 }

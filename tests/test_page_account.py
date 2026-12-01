@@ -274,3 +274,49 @@ def test_the_sign_in_username_offers_no_names_typed_before() -> None:
     # The page's WebView profile persists, so its form history would suggest another account's name.
     seen = run("""return $("signin-user").getAttribute("autocomplete");""")
     assert seen == "off"
+
+
+def test_starting_with_an_expired_login_opens_sign_in_without_hiding_local_decks() -> None:
+    seen = run("""
+    stub.account = async () => account();
+    stub.decks = async () => ({ decks });
+    stub.stamps = async () => ({ stamps: { "1": "a" }, meta: "m", previews: "p" });
+    stub.check_login = async () => ({ expired: true, reason: "the saved Archidekt login has expired" });
+    await fire(window, "pywebviewready");
+    await settle();
+    return {
+      open: $("signin-dialog").open,
+      error: $("signin-error").textContent,
+      errorShown: !$("signin-error").hidden,
+      rows: $("deck-list").children.length,
+      gateHidden: $("signed-out").hidden,
+    };
+    """)
+    assert seen == {
+        "open": True,
+        "error": "the saved Archidekt login has expired",
+        "errorShown": True,
+        "rows": 2,
+        "gateHidden": True,
+    }
+
+
+def test_signin_dialog_closes_on_backdrop_click_only_without_unsaved_input() -> None:
+    seen = run("""
+    setupAccount();
+    accountState.active = true;
+    accountState.user = "TESTER";
+    accountState.signedIn = true;
+    openSignIn({ keepSession: true });
+    $("signin-password").value = "secret";
+    await fire($("signin-dialog"), "click");
+    const withPassword = $("signin-dialog").open;
+    $("signin-password").value = "";
+    $("signin-user").value = "OTHER";
+    await fire($("signin-dialog"), "click");
+    const withChangedUser = $("signin-dialog").open;
+    $("signin-user").value = "TESTER";
+    await fire($("signin-dialog"), "click");
+    return { withPassword, withChangedUser, whenClean: $("signin-dialog").open };
+    """)
+    assert seen == {"withPassword": True, "withChangedUser": True, "whenClean": False}

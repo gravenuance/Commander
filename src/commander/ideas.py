@@ -30,6 +30,7 @@ from commander.board import (
     Actor,
     BoardCard,
     BoardService,
+    CountChange,
     Origin,
     OriginPool,
     Relabel,
@@ -525,6 +526,54 @@ def search_tags(deck: Deck, profile: Profile, db: CardDb) -> list[str]:
     return read_deck_themes(deck, profile, db).names
 
 
+@dataclass(slots=True, frozen=True)
+class MergedIdeas:
+    """What one pass over a deck's board updated from the meta and peer pools."""
+
+    closed: list[BoardCard]
+    counts_cleared: list[CountChange]
+    turned_down: list[BoardCard]
+    ideas: dict[Origin, list[BoardCard]]
+
+
+def merge_deck_ideas(
+    stored: StoredDeck,
+    data: MetaData,
+    pools: AdjacentDecks,
+    db: CardDb,
+    *,
+    now: Clock,
+    saved_combos: Callable[[], ComboMatches | None] | None = None,
+) -> MergedIdeas:
+    """Close held ideas and met counts, rejudge and relabel open ideas, then compile new ones."""
+    # Before the re-judge, so a held card is closed and not turned down for its share.
+    service = BoardService(stored.folder, stored.deck, db, now=now)
+    closed = service.close_held()
+    counts_cleared = service.clear_met_counts()
+    shares = deck_shares(stored, data, now=now)
+    turned_down = rejudge_ideas(
+        stored,
+        data,
+        db,
+        now=now,
+        adjacent=None if pools.groups_failed else pools.decks,
+        tagged=pools.tagged,
+        share_table=shares,
+        saved_combos=saved_combos,
+    )
+    relabel_legacy_ideas(stored, data, db, now=now, share_table=shares)
+    ideas = compile_ideas(
+        stored,
+        data,
+        db,
+        now=now,
+        adjacent=pools.decks,
+        tagged=pools.tagged,
+        share_table=shares,
+    )
+    return MergedIdeas(closed, counts_cleared, turned_down, ideas)
+
+
 def gather_idea_pools(
     stored: StoredDeck,
     db: CardDb,
@@ -533,6 +582,7 @@ def gather_idea_pools(
     *,
     now: Clock,
     refresh: bool,
+    offline: bool = False,
     warn: Callable[[str], None],
     on_progress: Progress | None = None,
     on_done: Progress | None = None,
@@ -550,6 +600,7 @@ def gather_idea_pools(
         cache_root,
         now=now,
         refresh=refresh,
+        offline=offline,
         tags=tags,
         on_progress=on_progress,
         on_done=on_done,
