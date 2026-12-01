@@ -61,10 +61,11 @@ from conftest import (
     MemoryTokenStore,
     card_entry,
     deck_page,
+    topdeck_event,
     upcoming,
 )
 from test_cli_apply import run
-from test_cli_meta import PEER_ID, kinnan_events, magda_events, peer_row
+from test_cli_meta import MAGDA, PEER_ID, kinnan_events, magda_events, peer_row
 from test_cli_meta import meta as cli_meta
 from test_ideas import ALIKE, tag_pool
 from test_manabase import HEATH, ISLAND, LEADER, PLAINS, WRATH, by_name, deck_of
@@ -1196,6 +1197,27 @@ def test_a_grace_save_refreshes_the_decks_grace_line_and_shares_at_once(
     save(desk, [], [], tag_search=False)
     assert desk.deck(DECK)["grace"] == {"cards": [], "holding": 0, "lists": 6}
     assert golem_share(desk.deck(DECK))["share"] == golem_share(plain)["share"]
+
+
+def test_saving_grace_cards_refreshes_considering_from_cached_lists(
+    desk: Desk, settings: DeskSettings, fake: FakeArchidekt
+) -> None:
+    # 10 lists: 3 hold Jeska's Will + Arcane Signet, 7 hold Mind Stone. Without grace, only Mind Stone clears
+    # the Wilson lower bound; with grace on Arcane Signet, Jeska's Will clears it and enters Considering.
+    entries = [(i, [MAGDA], ["Jeska's Will", "Arcane Signet"]) for i in range(1, 4)] + [
+        (i, [MAGDA], ["Mind Stone"]) for i in range(4, 11)
+    ]
+    fake.topdeck.events = [topdeck_event("magda-grace", "2026-09-01T10:00:00+00:00", 64, 8, entries)]
+    fetch_meta(settings, fake)
+
+    def considering_names() -> set[str]:
+        return {str(card["name"]) for card in items(desk.deck(DECK), "cards") if card["status"] == "open"}
+
+    assert "Jeska's Will" not in considering_names()
+    save(desk, [], [], tag_search=False, grace=[("Arcane Signet", 10)])
+    assert "Jeska's Will" in considering_names()
+    save(desk, [], [], tag_search=False)
+    assert "Jeska's Will" not in considering_names()
 
 
 def test_the_settings_dialog_has_a_grace_section_with_a_name_a_factor_and_an_add_button() -> None:
