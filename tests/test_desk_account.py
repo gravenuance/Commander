@@ -330,3 +330,29 @@ def test_the_summary_names_a_card_data_failure() -> None:
 def test_a_deck_the_app_does_not_have_says_to_press_the_update_button(env: Env) -> None:
     answer = env.desk().deck(1)
     assert answer == {"error": f"deck 1 is not in {env.settings.workspace}; press Sync"}
+
+
+def test_check_login_reports_expired_when_archidekt_refuses_the_saved_token(env: Env) -> None:
+    desk = env.desk()
+    desk.sign_in("TESTER", PASSWORD)
+    env.fake.refresh_tokens.clear()
+
+    assert desk.check_login() == {"expired": True, "reason": "the saved Archidekt login has expired"}
+
+
+def test_check_login_reports_not_expired_when_valid_or_offline(env: Env) -> None:
+    desk = env.desk()
+    desk.sign_in("TESTER", PASSWORD)
+    assert desk.check_login() == {"expired": False}
+
+    def offline() -> object:
+        raise desk_module.NetworkError("no connection")
+
+    offline_desk = Desk(
+        replace(env.settings, user="TESTER"),
+        client_factory=offline,  # type: ignore[arg-type]
+        token_store=env.tokens,
+        now=lambda: NOW,
+        pacer_factory=lambda _: Pacer(0),
+    )
+    assert offline_desk.check_login() == {"expired": False}

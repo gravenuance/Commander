@@ -313,10 +313,7 @@ function setupZoom() {
     if (zoomOpener && zoomOpener.isConnected) zoomOpener.focus();
     zoomOpener = null;
   });
-  // A click on the faded backdrop lands on the dialog itself, outside the image.
-  dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) dialog.close();
-  });
+  closeOnBackdrop(dialog);
 }
 
 /* Label menu: the corner flag on each grid card */
@@ -371,6 +368,12 @@ function setupLabelMenu() {
     else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeLabelMenu(true); }
     else if (event.key === "Tab") closeLabelMenu(false);
   });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !menuState.flag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeLabelMenu(menu.contains(document.activeElement));
+  }, true);
   document.addEventListener("mousedown", (event) => {
     if (menuState.flag && !menu.contains(event.target) && event.target !== menuState.flag) closeLabelMenu(false);
   });

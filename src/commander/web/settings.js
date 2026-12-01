@@ -5,7 +5,19 @@
 const DEFAULT_GRACE = 3;
 const settingsState = {
   deck: null, adjacent: [], tagSearch: false, grace: [], maxGrace: 10, ignore: [], themes: [], leanings: [], max: 8, pairWith: null,
+  initial: "",
 };
+
+const settingsSnapshot = () => JSON.stringify([
+  settingsState.adjacent, settingsState.tagSearch, settingsState.ignore, settingsState.grace,
+]);
+
+function hasUnsavedSettings() {
+  return settingsSnapshot() !== settingsState.initial
+    || $("settings-adjacent-input").value.trim() !== ""
+    || $("settings-ignore-input").value.trim() !== ""
+    || $("settings-grace-name").value.trim() !== "";
+}
 
 async function openSettings() {
   const deck = state.current;
@@ -15,6 +27,9 @@ async function openSettings() {
       deck, adjacent: answer.adjacent, tagSearch: answer.tagSearch, grace: answer.grace, maxGrace: answer.maxGrace,
       ignore: answer.ignore, themes: answer.themes, leanings: answer.leanings, max: answer.maxAdjacent, pairWith: null,
     });
+    settingsState.initial = settingsSnapshot();
+    $("settings-adjacent-input").value = "";
+    $("settings-ignore-input").value = "";
     $("settings-grace-name").value = "";
     $("settings-grace-factor").value = String(DEFAULT_GRACE);
     $("settings-deck").textContent = $("deck-short").textContent;
@@ -182,6 +197,7 @@ function setupSettings() {
   $("settings").addEventListener("click", openSettings);
   $("settings-cancel").addEventListener("click", () => $("settings-dialog").close());
   $("settings-save").addEventListener("click", saveSettings);
+  closeOnBackdrop($("settings-dialog"), () => !hasUnsavedSettings());
   $("settings-tag-search").addEventListener("change", (event) => { settingsState.tagSearch = event.target.checked; });
   $("settings-grace-add").addEventListener("click", addGrace);
   for (const id of ["settings-grace-name", "settings-grace-factor"]) {

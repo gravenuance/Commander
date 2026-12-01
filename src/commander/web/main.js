@@ -99,6 +99,7 @@ window.addEventListener("pywebviewready", async () => {
     } else {
       enterAccount(account);
       await loadDecks();
+      checkStartupLogin();
       const answer = await window.pywebview.api.stamps();
       if (!answer.error) {
         state.stamps = answer.stamps;

@@ -2502,3 +2502,26 @@ class TestTheCartReport:
         return [$("buy-cart-report").hidden, $("buy-cart-items").children.length, buyState.detail];
         """)
         assert seen == [True, 0, None]
+
+    def test_cart_dialog_closes_on_backdrop_click(self) -> None:
+        seen = run_cart("""
+        await open(view({ status: done() }));
+        await pickPackage();
+        await fire($("buy-cart"), "click");
+        const before = $("buy-cart-dialog").open;
+        await fire($("buy-cart-dialog"), "click");
+        return [before, $("buy-cart-dialog").open];
+        """)
+        assert seen == [True, False]
+
+    def test_countries_menu_closes_on_escape_even_when_focus_is_outside_the_picker(self) -> None:
+        seen = run_cart("""
+        stub.buy_countries = async () => ({ countries: [{ id: 1, name: "France" }] });
+        await open(view());
+        await fire($("buy-countries"), "click");
+        const before = $("buy-countries-menu").hidden;
+        $("buy-title").focus();
+        await fire(document, "keydown", { key: "Escape" });
+        return [before, $("buy-countries-menu").hidden];
+        """)
+        assert seen == [False, True]

@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from enum import Enum
-from functools import wraps
+from functools import partial, wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -100,7 +100,7 @@ from commander.deckthemes import merge_themes
 from commander.deckview import card_images, decklist_json
 from commander.fetchpriority import FetchPriority
 from commander.fsutil import files_stamp
-from commander.ideas import idea_labels
+from commander.ideas import gather_idea_pools, idea_labels, merge_deck_ideas
 from commander.labels import LabelError, label_options, set_label
 from commander.landswap import comparison_lists, guard_json
 from commander.leanings import leaning_json
@@ -125,7 +125,8 @@ from commander.previews import PREVIEWS_FILE, PreviewFit, fitting_previews, loca
 from commander.profileedit import save_settings
 from commander.spellbook import FRESH_FOR, BracketEstimate, SpellbookClient
 from commander.store import SNAPSHOT_FILE, StoredDeck, Workspace, WorkspaceError
-from commander.suggest import DEFAULT_TARGETS, deck_identity, name_keys
+from commander.suggest import CACHE_FOLDER as COMBOS_CACHE_FOLDER
+from commander.suggest import DEFAULT_TARGETS, combos_cache, deck_identity, fresh_saved_combos, name_keys
 from commander.sync import PullWatch, SyncStatus
 from commander.syncrun import CardState, FetchState, SyncOptions, SyncOutcome, SyncServices, run_sync
 from commander.targets import CutRules, Target, deck_counts, deck_cut_rules, targets_for, with_ideas
@@ -236,7 +237,10 @@ def _guard[**P](method: Callable[P, Json], *, show_args: bool) -> Callable[P, Js
             return {"error": _app_text(error)}
         except _EXPECTED as error:
             log.warning("%s failed: %s", method.__name__, error)
-            return {"error": _app_text(error)}
+            answer: Json = {"error": _app_text(error)}
+            if isinstance(error, SignInRequiredError):
+                answer["signInRequired"] = True
+            return answer
         except Exception:
             log.exception("%s failed unexpectedly", method.__name__)
             return {"error": "Something went wrong; the details are in the log."}
@@ -466,6 +470,23 @@ class Desk:
             "signedIn": bool(user) and self._token_store.get(user or "") is not None,
             "sync": self._sync_json(),
         }
+
+    @_guarded
+    def check_login(self) -> Json:
+        """Check whether the saved Archidekt login still works; network/offline errors are not expiry."""
+        user = self._settings.user
+        if not user or self._token_store.get(user) is None:
+            return {"expired": False}
+        try:
+            with self._client_factory() as http:
+                ArchidektAuth(Fetcher(http), self._token_store).access_token(user)
+        except SignInRequiredError as error:
+            log.warning("startup login check for %s: %s", user, error)
+            return {"expired": True, "reason": str(error)}
+        except (NetworkError, ArchidektError, AuthError, CredentialError) as error:
+            log.info("startup login check skipped for %s: %s", user, error)
+            return {"expired": False}
+        return {"expired": False}
 
     @_guarded_secret
     def sign_in(self, user: str, password: str) -> Json:
@@ -1693,6 +1714,7 @@ class Desk:
                 return {"error": "The board changed after the preview; open Review again before saving."}
             with self._service_and_db(stored) as (service, db), self._client_factory() as http:
                 editor = self._editor(http, user)
+                estimated = self._floor(stored.deck)
                 saved = save_board(
                     editor,
                     self._workspace,
@@ -1702,8 +1724,10 @@ class Desk:
                     user=user,
                     actor=Actor.YOU,
                     now=self._now,
-                    estimated=self._floor(stored.deck),
+                    estimated=estimated,
                 )
+                if saved.result is not None or saved.applied:
+                    self._refresh_considering(deck_id, db, fallback_bracket=estimated)
         result = saved.result
         _log_save(deck_id, saved)
         view = _resolution_json(saved.resolution)
@@ -1713,6 +1737,48 @@ class Desk:
         view["warnings"] = list(result.warnings) if result else []
         view["applied"] = list(saved.applied)
         return view
+
+    def _refresh_considering(self, deck_id: int, db: CardDb, *, fallback_bracket: int | None = None) -> None:
+        """Update Considering from cached meta and peer pools after a save rewrote deck.json."""
+        try:
+            updated = self._stored(deck_id)
+            effective = self._effective(updated.deck)
+            if effective.bracket is None and fallback_bracket is not None:
+                effective = replace(effective, bracket=fallback_bracket)
+            current = StoredDeck(updated.folder, effective)
+            if not current.deck.commanders:
+                board_service = BoardService(current.folder, current.deck, db, now=self._now)
+                board_service.close_held()
+                board_service.clear_met_counts()
+                return
+            data = self._pool_of(current.deck)
+            with LazyClient(self._client_factory) as http:
+                pools = gather_idea_pools(
+                    current,
+                    db,
+                    self._meta_sources(http),
+                    self._settings.cache,
+                    now=self._now,
+                    refresh=False,
+                    offline=True,
+                    warn=lambda _: None,
+                    prune=False,
+                )
+            merge_deck_ideas(
+                current,
+                data,
+                pools,
+                db,
+                now=self._now,
+                saved_combos=partial(
+                    fresh_saved_combos,
+                    current.deck,
+                    combos_cache(self._settings.cache / COMBOS_CACHE_FOLDER),
+                    now=self._now,
+                ),
+            )
+        except (BoardError, ProfileError) as error:
+            log.warning("deck %d: ideas not refreshed after save: %s", deck_id, error)
 
     @_guarded
     def meta(self, deck_id: int) -> Json:

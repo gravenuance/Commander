@@ -317,3 +317,22 @@ def test_saving_commits_a_typed_grace_card_even_without_pressing_add() -> None:
     """)
     assert seen["saves"] == [["save_settings", 1, [], [], False, [{"name": "Protean Hulk", "factor": 10}]]]
     assert seen["closed"] is True
+
+
+def test_settings_dialog_closes_on_backdrop_click_only_when_untouched() -> None:
+    seen = run("""
+    await open();
+    await fire($("settings-dialog"), "click");
+    const whenClean = $("settings-dialog").open;
+    await open();
+    await type($("settings-grace-name"), "Sol Ring");
+    await fire($("settings-dialog"), "click");
+    const withTypedName = $("settings-dialog").open;
+    await type($("settings-grace-name"), "");
+    $("settings-tag-search").checked = true;
+    await fire($("settings-tag-search"), "change");
+    await fire($("settings-dialog"), "click");
+    const withChangedToggle = $("settings-dialog").open;
+    return { whenClean, withTypedName, withChangedToggle };
+    """)
+    assert seen == {"whenClean": False, "withTypedName": True, "withChangedToggle": True}

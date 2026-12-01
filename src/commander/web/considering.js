@@ -348,6 +348,13 @@ function setupTiles() {
     }, true);
     list.addEventListener("click", (event) => clickTile(event.target));
   }
+  // Clicking empty space outside a card or grid interaction clears the selection.
+  document.addEventListener("click", (event) => {
+    if (state.selected === null || !event.target.isConnected || document.querySelector("dialog[open]")) return;
+    if (event.target.closest(".card, .swap, .gcard, .group-toggle, .panel-toggle")) return;
+    state.selected = null;
+    paint();
+  });
 }
 
 function clickTile(target) {

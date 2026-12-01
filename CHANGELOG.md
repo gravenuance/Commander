@@ -2,11 +2,22 @@
 
 ## Unreleased
 
+## 1.11.0 - 2026-12-01
+
 ### Added
 - `src/commander/web/commander.png`, the 256 px image of `commander.ico`, for Linux app menus, which cannot
   show an .ico.
+- Expired Archidekt logins now prompt for sign-in at startup (when online) and show a "Sign in again" button
+  in the Review dialog that re-authenticates in place and retries the preview or save.
+- Modal pop-ups now close on a backdrop click as well as Escape, except when closing would discard unsaved
+  form input.
+- Clicking empty space clears the selected Considering card without interfering with deck swaps.
 
 ### Fixed
+- Saving a deck to Archidekt now refreshes Considering from cached meta and peer pools (preserving the
+  estimated bracket when no manual bracket is set) and clears stale Preview tiles when none remain.
+- Archidekt deck saves now share the request pacer and rate-limit cooldown guard to avoid HTTP 429 failures.
+- Deck profile grace-factor validation and Cardmarket scan WebView2 process-failure handling are hardened.
 - On Linux the app's cache folder and the window profile inside it (Cardmarket cookies and page storage) are
   now owner-only (mode 0700), also when an earlier version had created them readable by other users.
 

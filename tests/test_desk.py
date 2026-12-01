@@ -2076,7 +2076,10 @@ def test_commit_without_a_login_says_how_to_sign_in_in_the_apps_words(
     card_id = first_card_id(desk)
     desk.decide(DECK, card_id, "add", None, "")
     answer = desk.commit(DECK, reviewed(desk))
-    assert answer == {"error": "not signed in to Archidekt as TESTER. Sign in to Archidekt."}
+    assert answer == {
+        "error": "not signed in to Archidekt as TESTER. Sign in to Archidekt.",
+        "signInRequired": True,
+    }
     assert not fake.card_writes()
 
 

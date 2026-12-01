@@ -135,3 +135,17 @@ def test_every_place_tournament_data_shows_carries_the_credit_with_its_link() ->
         ["Tournament data from TopDeck.gg", "https://topdeck.gg"],
         ["Tournament data from TopDeck.gg", "https://topdeck.gg"],
     ]
+
+
+def test_topdeck_dialog_closes_on_backdrop_click_only_when_empty() -> None:
+    seen = run("""
+    stub.topdeck = async () => ({ hasKey: false });
+    await fire($("topdeck-open"), "click");
+    $("topdeck-key").value = "unsaved-key";
+    await fire($("topdeck-dialog"), "click");
+    const withInput = $("topdeck-dialog").open;
+    $("topdeck-key").value = "";
+    await fire($("topdeck-dialog"), "click");
+    return { withInput, whenEmpty: $("topdeck-dialog").open };
+    """)
+    assert seen == {"withInput": True, "whenEmpty": False}

@@ -173,3 +173,30 @@ def test_a_refused_move_is_shown_and_leaves_the_panel_as_it_was() -> None:
         "tiles": 1,
         "reloaded": 0,
     }
+
+
+def test_when_previews_drop_to_zero_the_list_and_panel_cache_are_cleared() -> None:
+    seen = run("""
+    let count = 1;
+    stub.deck = async (id) => view(id, count);
+    await openDeck(1);
+    await fire($("h-previews"), "click");
+    await settle();
+    const before = $("list-previews").children.length;
+    count = 0;
+    await loadDeck();
+    const whenZero = {
+      hidden: $("previews").hidden,
+      count: $("count-previews").textContent,
+      tiles: $("list-previews").children.length,
+    };
+    count = 1;
+    await loadDeck();
+    await settle();
+    return { before, whenZero, restored: $("list-previews").children.length };
+    """)
+    assert seen == {
+        "before": 1,
+        "whenZero": {"hidden": True, "count": "", "tiles": 0},
+        "restored": 1,
+    }

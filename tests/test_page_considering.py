@@ -419,3 +419,34 @@ def test_once_out_a_card_is_an_idea_like_any_other_with_its_add_on_offer() -> No
     """
     )
     assert seen == {"uncut": 1, "badges": ["you"], "addDisabled": False}
+
+
+def test_clicking_empty_space_clears_selection_without_breaking_grid_swap() -> None:
+    seen = run("""
+    const deckCard = { name: "Sol Ring", quantity: 1, label: "", labelColour: "", image: "", share: null };
+    const grid = [{ name: "Artifacts", count: 1, cents: 0, inDeck: true, cards: [deckCard] }];
+    const targets = [{ name: "Sol Ring", reason: "better", source: "picked" }];
+    board = [card({ id: "a", name: "Arcane Signet", targets })];
+    state.view = { ...deckView(), grid };
+    renderGrid(grid);
+    renderConsidering(board);
+    paint();
+    await fire(state.tiles.get("a").node.querySelector(".pick"), "click");
+    const afterSelect = state.selected;
+    await fire($("considering-body"), "click");
+    const afterEmptyClick = state.selected;
+    await fire(state.tiles.get("a").node.querySelector(".pick"), "click");
+    const swap = state.gridCards.get("Sol Ring").querySelector(".swap");
+    await fire(swap, "click");
+    await settle();
+    return {
+      afterSelect,
+      afterEmptyClick,
+      swapped: calls.filter((c) => c[0] === "decide"),
+    };
+    """)
+    assert seen == {
+        "afterSelect": "a",
+        "afterEmptyClick": None,
+        "swapped": [["decide", 1, "a", "add", "Sol Ring", ""]],
+    }

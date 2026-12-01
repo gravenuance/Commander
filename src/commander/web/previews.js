@@ -12,6 +12,7 @@ function showPreviews(view) {
   $("previews").hidden = !count;
   $("count-previews").textContent = count ? String(count) : "";
   if (count) previewsPanel.load();
+  else resetPreviews();
 }
 
 function resetPreviews() {
