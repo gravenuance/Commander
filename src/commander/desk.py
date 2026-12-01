@@ -1247,14 +1247,15 @@ class Desk:
                     if real in cards:
                         raise ProfileError(f"{real} is listed twice in the grace cards")
                     cards[real] = factor
-            save_settings(
-                stored.folder,
-                stored.deck,
-                adjacent=named,
-                ignore=ignore,
-                tag_search=tag_search,
-                grace=cards,
-            )
+                save_settings(
+                    stored.folder,
+                    stored.deck,
+                    adjacent=named,
+                    ignore=ignore,
+                    tag_search=tag_search,
+                    grace=cards,
+                )
+                self._refresh_considering(deck_id, db, fallback_bracket=self._floor(stored.deck))
         return self.settings(deck_id)
 
     @_guarded
@@ -1739,7 +1740,7 @@ class Desk:
         return view
 
     def _refresh_considering(self, deck_id: int, db: CardDb, *, fallback_bracket: int | None = None) -> None:
-        """Update Considering from cached meta and peer pools after a save rewrote deck.json."""
+        """Update Considering from cached meta and peer pools after a deck or profile settings save."""
         try:
             updated = self._stored(deck_id)
             effective = self._effective(updated.deck)
