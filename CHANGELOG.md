@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+- An opt-in `[isolate] grace_cards = N` setting in a deck's profile (and a box in Settings) counts only the meta
+  lists and recent decks holding at least N of its grace cards, so a minority build such as Glarb's Protean
+  Hulk lists (7 of 147) is no longer held to a third of the weight by the x10 cap (B38, ADR 0070). With fewer
+  than 5 matching lists the shares keep the soft grace weights and say so in the app's breakdown, in the
+  warnings of `cmdr sync` and in the log. `cmdr profile` shows the setting.
+
 ## 1.11.0 - 2026-12-01
 
 ### Added

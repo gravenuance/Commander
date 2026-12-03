@@ -394,6 +394,9 @@ tag_search = true            # also learn from decks carrying the deck's 3 main 
 [grace]                      # lists holding these cards count for more in this deck's shares
 "Basalt Monolith" = 3
 "Rings of Brighthearth" = 2
+
+[isolate]                    # count only lists holding at least this many grace cards; off when missing
+grace_cards = 2
 ```
 
 Every key is optional. `cmdr sync` writes this template for a deck that has no profile yet, and adds an empty
@@ -416,6 +419,16 @@ and how many lists hold one, and `cmdr profile` lists them and flags names that 
 in the file or in the app's Settings (*Grace cards*: add a card with its factor, change a factor, remove a card;
 the app refuses a name that matches no card, and saves with the rest of the Settings
 without touching your comments) ([ADR 0039](docs/adr/0039-grace-cards-weight-the-lists-like-yours.md)).
+
+**Isolating a minority build.** The factor is capped, so a build few lists play (Glarb with Protean Hulk: 7 of
+147 lists) stays a third of the weight even at x10. `[isolate] grace_cards = 2` counts only the meta lists and
+recent decks that hold at least that many grace cards, from 1 up to the number of grace cards (`grace_cards`
+sits in its own table because a key in `[grace]` is a card name, and Isolate is a card). The grace factors
+still weigh the lists that are kept. With fewer than 5 matching lists the shares fall back to the soft grace
+weights and say so: the percentage's breakdown in the app, the warnings of `cmdr sync` and the log carry the
+note. It is off when the table is missing; set it in the file or in Settings (*Count only lists holding at least
+... of them*, empty for off), and `cmdr profile` shows it
+([ADR 0070](docs/adr/0070-isolate-the-lists-holding-the-grace-cards.md)).
 
 ### Deck themes
 
@@ -599,7 +612,7 @@ that play alike (`[ideas] commanders`, with autocomplete; "+ partner" on one mak
 (`[ideas] tag_search`) and the themes to ignore
 (`[themes] ignore`: the deck's tags, categories and leanings are one click away, and any Tagger tag
 can be typed, with autocomplete) and the grace cards (`[grace]`, below; type the card's name, no
-autocomplete). Your comments and everything
+autocomplete), with the isolate box under them (`[isolate]`). Your comments and everything
 else in the file stay as they are.
 
 The right-hand rail has two tabs. **Activity** lists what changed on the board. **Mana** checks the mana
