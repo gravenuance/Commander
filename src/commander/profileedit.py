@@ -36,9 +36,11 @@ def save_settings(
     ignore: Sequence[str],
     tag_search: bool,
     grace: Mapping[str, float] | None = None,
+    isolate: int | None = None,
 ) -> Profile:
     """Set the adjacent commanders ([ideas] commanders), the tag search ([ideas] tag_search), the ignored
-    themes ([themes] ignore) and, unless `grace` is None, the grace cards ([grace], ADR 0039).
+    themes ([themes] ignore) and, unless `grace` is None, the grace cards ([grace], ADR 0039) with the
+    isolate setting ([isolate] grace_cards, ADR 0070; None turns it off). A `grace` of None leaves both alone.
 
     A deck without a profile gets the commented template first. Everything else in the file, comments
     included, stays as it was. The result is checked as `read_profile` would before it is written, so a bad
@@ -58,6 +60,8 @@ def save_settings(
     )
     _table(doc, "ideas")["tag_search"] = tag_search
     _table(doc, "themes")["ignore"] = _array(_once(name.strip() for name in ignore if name.strip()))
+    if grace is not None:
+        _set_isolate(doc, isolate)
     profile = parse_profile(cast("dict[str, object]", doc.unwrap()), str(path))
     write_text_atomic(path, _bom(path) + tomlkit.dumps(doc))
     return profile
@@ -214,6 +218,17 @@ def _table(doc: tomlkit.TOMLDocument, key: str) -> Table:
         doc.add(tomlkit.nl())
         doc.add(key, tomlkit.table())
     return cast("Table", doc[key])
+
+
+def _set_isolate(doc: tomlkit.TOMLDocument, isolate: int | None) -> None:
+    """Write [isolate] grace_cards, or take the key out when `isolate` is None; the table stays for its own
+    comments and is never added just to be left empty."""
+    if isolate is not None:
+        _table(doc, "isolate")["grace_cards"] = isolate
+    elif "isolate" in doc:
+        table = cast("Table", doc["isolate"])
+        if "grace_cards" in table:
+            del table["grace_cards"]
 
 
 def _array(items: Sequence[str | list[str]]) -> Array:

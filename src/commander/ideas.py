@@ -68,7 +68,7 @@ from commander.spellbook import ComboMatches
 from commander.store import StoredDeck
 from commander.suggest import IdeaFilter, combo_pieces, name_keys_of, role_count
 from commander.themereading import read_deck_themes
-from commander.weightedshare import NO_SHARES, ShareTable, SourceShare, weighted_shares
+from commander.weightedshare import NO_SHARES, ShareTable, SourceShare
 
 MAX_PER_SOURCE = 50
 # The reason `suggest --to-board` gives an idea for a role the deck holds too few of.
@@ -191,10 +191,20 @@ def tagged_ideas(deck: Deck, pools: Sequence[TaggedDecks], db: CardDb) -> list[I
     return _best_first(list(best.values()))
 
 
-def deck_shares(stored: StoredDeck, data: MetaData, *, now: Clock) -> Callable[[], ShareTable]:
+def deck_shares(
+    stored: StoredDeck, data: MetaData, *, now: Clock, warn: Callable[[str], None] | None = None
+) -> Callable[[], ShareTable]:
     """The deck's weighted shares, worked out when first asked and kept: a merge hands it to `rejudge_ideas`,
-    `relabel_legacy_ideas` and `compile_ideas` (their `share_table`), which then share one."""
-    return cache(lambda: weighted_shares(data, now=now, grace=read_profile(stored.folder).grace_by_key()))
+    `relabel_legacy_ideas` and `compile_ideas` (their `share_table`), which then share one. `warn` is told
+    when the profile's isolate setting could not be applied (once, when the shares are worked out)."""
+
+    def shares() -> ShareTable:
+        table = read_profile(stored.folder).shares(data, now)
+        if warn and table.isolation and table.isolation.note:
+            warn(f"{stored.deck.short_name}: {table.isolation.note}")
+        return table
+
+    return cache(shares)
 
 
 def compile_ideas(
@@ -220,7 +230,7 @@ def compile_ideas(
     """
     deck = stored.deck
     profile = read_profile(stored.folder)
-    table = share_table() if share_table else weighted_shares(data, now=now, grace=profile.grace_by_key())
+    table = share_table() if share_table else profile.shares(data, now)
     ideas = staple_ideas(deck, all_staples(deck, data, db, is_staple=table.is_idea), data.since, table)
     ideas += adjacent_ideas(deck, adjacent, profile.adjacent, db)
     ideas += tagged_ideas(deck, tagged, db)
@@ -401,7 +411,7 @@ def rejudge_ideas(
     share_table is `deck_shares` when the caller shares it with other steps.
     """
     profile = read_profile(stored.folder)
-    table = share_table() if share_table else weighted_shares(data, now=now, grace=profile.grace_by_key())
+    table = share_table() if share_table else profile.shares(data, now)
 
     @cache
     def main() -> list[ResolvedCard]:

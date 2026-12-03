@@ -475,6 +475,34 @@ def test_the_breakdown_says_which_grace_cards_weigh_the_lists_and_how_many_hold_
     assert seen["total"] == ["Combined 60% \u00b7 3 of 5"]
 
 
+def test_the_breakdown_says_when_only_the_lists_holding_enough_grace_cards_count() -> None:
+    seen = run(
+        """
+    const idea = card({ share: combined(0.6, 3, 5, { meta: part(0.6, 3, 5) }) });
+    const isolation = (over) => ({ minimum: 2, matched: 9, read: 30, applied: true, note: null, ...over });
+    state.view = { grace: { ..."""
+        + GRACE
+        + """, lists: 9, isolation: isolation({}) } };
+    const applied = buildTile(idea);
+    const note = "isolating lists with 2+ grace cards matched only 3 of 30, under the 5 needed: "
+      + "using the grace weights alone";
+    const failed = isolation({ matched: 3, applied: false, note });
+    state.view = { grace: { ..."""
+        + GRACE
+        + """, isolation: failed } };
+    const fellBack = buildTile(idea);
+    return { applied: texts(applied, ".share-grace"), fellBack: texts(fellBack, ".share-grace") };
+    """
+    )
+    assert seen["applied"] == [
+        "Counting only lists with 2+ of Basalt Monolith ×3, Rings of Brighthearth ×2: 9 of 30 lists"
+    ]
+    assert seen["fellBack"] == [
+        GRACE_LINE + " (isolating lists with 2+ grace cards matched only 3 of 30, under the 5 needed: "
+        "using the grace weights alone)"
+    ]
+
+
 def test_the_grid_tooltip_names_two_grace_cards_and_counts_the_rest() -> None:
     seen = run("""
     const gridCard = { name: "Sol Ring", quantity: 1, image: null, category: "Artifact", label: "",

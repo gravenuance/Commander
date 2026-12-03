@@ -216,6 +216,39 @@ def test_grace_names_are_stripped_and_a_name_repeated_around_spaces_is_a_duplica
         parse_profile({"grace": {"Sol Ring": 2, " Sol Ring": 9}}, "p")
 
 
+def test_isolate_names_how_many_grace_cards_a_list_must_hold(tmp_path: Path) -> None:
+    grace = {"Basalt Monolith": 3, "Rings of Brighthearth": 2, "Sol Ring": 2}
+    assert parse_profile({"grace": grace}, "p").isolate is None
+    assert parse_profile({"grace": grace, "isolate": {}}, "p").isolate is None
+    assert parse_profile({"grace": grace, "isolate": {"grace_cards": 1}}, "p").isolate == 1
+    # As many as there are grace cards: only lists holding all of them.
+    assert parse_profile({"grace": grace, "isolate": {"grace_cards": 3}}, "p").isolate == 3
+    # A card called "Isolate" is a grace card, not the setting, because the setting has its own table.
+    named = parse_profile({"grace": {"Isolate": 2}, "isolate": {"grace_cards": 1}}, "p")
+    assert (named.grace, named.isolate) == ({"Isolate": 2.0}, 1)
+    write(tmp_path, '[grace]\n"Sol Ring" = 2\n"Mind Stone" = 2\n\n[isolate]\ngrace_cards = 2\n')
+    assert read_profile(tmp_path).isolate == 2
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"grace": {"A": 2, "B": 2}, "isolate": {"grace_cards": 0}}, "must be a whole number from 1 to 2"),
+        ({"grace": {"A": 2, "B": 2}, "isolate": {"grace_cards": -1}}, "from 1 to 2"),
+        ({"grace": {"A": 2, "B": 2}, "isolate": {"grace_cards": 3}}, "from 1 to 2"),
+        ({"grace": {"A": 2, "B": 2}, "isolate": {"grace_cards": 1.5}}, "from 1 to 2"),
+        ({"grace": {"A": 2, "B": 2}, "isolate": {"grace_cards": True}}, "from 1 to 2"),
+        ({"grace": {"A": 2, "B": 2}, "isolate": {"grace_cards": "2"}}, "from 1 to 2"),
+        ({"grace": {"A": 2, "B": 2}, "isolate": {"cards": 2}}, "unknown key 'cards' in [isolate]"),
+        ({"grace": {"A": 2, "B": 2}, "isolate": 2}, "'isolate' must be a table, like [isolate]"),
+        ({"isolate": {"grace_cards": 1}}, "isolate.grace_cards needs at least one card under [grace]"),
+    ],
+)
+def test_a_bad_isolate_names_the_problem(raw: dict[str, object], message: str) -> None:
+    with pytest.raises(ProfileError, match=re.escape(message)):
+        parse_profile(raw, "p")
+
+
 def test_too_many_entries_are_refused() -> None:
     with pytest.raises(ProfileError, match="over 100 entries"):
         parse_profile({"themes": {"types": ["Elf"] * 101}}, "p")

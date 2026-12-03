@@ -1,6 +1,7 @@
 # 0039: Grace cards weight the lists like yours
 
-**Status:** Accepted · **Date:** 2026-10-19 · Extends [ADR 0026](0026-one-weighted-share-per-card.md) (one
+**Status:** Accepted, amended by [ADR 0070](0070-isolate-the-lists-holding-the-grace-cards.md) (an opt-in
+isolate setting, for builds the capped weight cannot reach) · **Date:** 2026-10-19 · Extends [ADR 0026](0026-one-weighted-share-per-card.md) (one
 weighted share per card); the setting lives in the deck profile of [ADR 0005](0005-deck-profiles.md)
 
 ## Context

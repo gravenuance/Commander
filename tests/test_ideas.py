@@ -27,6 +27,7 @@ from commander.ideas import (
     Idea,
     adjacent_ideas,
     compile_ideas,
+    deck_shares,
     idea_labels,
     ideas_summary,
     rejudge_ideas,
@@ -1269,6 +1270,31 @@ def test_the_decks_grace_cards_decide_which_idea_a_source_keeps(
     ] == ["Mind Stone"]
     added = compile_ideas(StoredDeck(graced, deck), meta_data(lists), db, now=lambda: NOW)
     assert [c.name for c in added[Origin.META]] == ["Jeska's Will"]
+
+
+def test_the_decks_isolate_setting_counts_only_the_lists_holding_its_grace_cards(
+    deck: Deck, tmp_path: Path
+) -> None:
+    plain, isolated = graced_folders(
+        tmp_path, '[grace]\n"Battered Golem" = 8\n\n[isolate]\ngrace_cards = 1\n'
+    )
+    (plain / "profile.toml").write_text('[grace]\n"Battered Golem" = 8\n', encoding="utf-8")
+    lists = [entry(2, 40, 8, ["Arcane Signet", "Battered Golem"]) for _ in range(5)]
+    lists += [entry(2, 40, 8, ["Mind Stone"]) for _ in range(5)]
+    data = meta_data(lists)
+    soft = deck_shares(StoredDeck(plain, deck), data, now=lambda: NOW)()
+    only = deck_shares(StoredDeck(isolated, deck), data, now=lambda: NOW)()
+    # Softly, the five Golem lists weigh 8 each: Mind Stone is 5 of 45.
+    assert soft.isolation is None
+    soft_stone = soft.of("Mind Stone")
+    assert soft_stone is not None
+    assert (soft_stone.share, soft_stone.count, soft_stone.total) == (pytest.approx(5 / 45), 5, 10)
+    # Isolated, only the five Golem lists count, and none of them runs Mind Stone.
+    assert only.isolation is not None
+    assert (only.isolation.matched, only.isolation.read, only.isolation.applied) == (5, 10, True)
+    only_stone = only.of("Mind Stone")
+    assert only_stone is not None
+    assert (only_stone.share, only_stone.count, only_stone.total) == (0.0, 0, 5)
 
 
 def signet_lists() -> list[Entry]:

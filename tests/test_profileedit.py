@@ -1,6 +1,7 @@
 """The app's settings written into profile.toml, comments kept."""
 
 import logging
+import re
 from pathlib import Path
 
 import pytest
@@ -358,6 +359,80 @@ def test_settings_saved_without_grace_leave_the_grace_cards_as_they_are(tmp_path
     write(tmp_path, WITH_GRACE)
     save_settings(tmp_path, DECK, adjacent=[], ignore=[], tag_search=True)
     assert read_profile(tmp_path).grace == {"Rings of Brighthearth": 2.5, "Urza's Saga": 4.0}
+
+
+def isolate_with(folder: Path, grace: dict[str, float], isolate: int | None) -> None:
+    save_settings(
+        folder,
+        DECK,
+        adjacent=[["The Gitrog Monster"]],
+        ignore=[],
+        tag_search=False,
+        grace=grace,
+        isolate=isolate,
+    )
+
+
+def test_the_isolate_setting_is_written_read_back_changed_and_turned_off(tmp_path: Path) -> None:
+    path = write(tmp_path, WITH_GRACE)
+    both = {"Rings of Brighthearth": 2.5, "Urza's Saga": 4}
+    isolate_with(tmp_path, both, 2)
+    profile = read_profile(tmp_path)
+    assert (profile.isolate, profile.grace) == (2, {"Rings of Brighthearth": 2.5, "Urza's Saga": 4.0})
+    written = path.read_text(encoding="utf-8")
+    assert written.endswith("\n[isolate]\ngrace_cards = 2\n")
+    # The rest of the file is as it was.
+    assert written.split("[ideas]")[0] == WITH_GRACE.split("[ideas]", maxsplit=1)[0]
+    isolate_with(tmp_path, both, 1)
+    assert read_profile(tmp_path).isolate == 1
+    assert path.read_text(encoding="utf-8").count("grace_cards") == 1
+    isolate_with(tmp_path, both, None)
+    assert read_profile(tmp_path).isolate is None
+    assert "grace_cards" not in path.read_text(encoding="utf-8")
+
+
+def test_isolate_edits_a_hand_written_table_in_place_with_its_comment(tmp_path: Path) -> None:
+    path = write(tmp_path, WITH_GRACE + "\n[isolate]\ngrace_cards = 1  # one is enough\n")
+    both = {"Rings of Brighthearth": 2.5, "Urza's Saga": 4}
+    isolate_with(tmp_path, both, 2)
+    assert "\n[isolate]\ngrace_cards = 2  # one is enough\n" in path.read_text(encoding="utf-8")
+    assert read_profile(tmp_path).isolate == 2
+
+
+@pytest.mark.parametrize(
+    ("grace", "isolate", "message"),
+    [
+        pytest.param({"Sol Ring": 2}, 2, "from 1 to 1", id="over-the-grace-cards"),
+        pytest.param({"Sol Ring": 2}, 0, "from 1 to 1", id="zero"),
+        pytest.param({}, 1, "needs at least one card under [grace]", id="no-grace-cards"),
+    ],
+)
+def test_a_bad_isolate_raises_and_leaves_the_file_byte_identical(
+    tmp_path: Path, grace: dict[str, float], isolate: int, message: str
+) -> None:
+    path = write(tmp_path, WITH_GRACE)
+    with pytest.raises(ProfileError, match=re.escape(message)):
+        isolate_with(tmp_path, grace, isolate)
+    assert path.read_bytes() == WITH_GRACE.encode("utf-8")
+
+
+def test_removing_grace_cards_the_isolate_needs_is_refused_unless_it_goes_too(tmp_path: Path) -> None:
+    path = write(tmp_path, WITH_GRACE)
+    both = {"Rings of Brighthearth": 2.5, "Urza's Saga": 4}
+    isolate_with(tmp_path, both, 2)
+    kept = path.read_bytes()
+    with pytest.raises(ProfileError, match="from 1 to 1"):
+        isolate_with(tmp_path, {"Sol Ring": 2}, 2)
+    assert path.read_bytes() == kept
+    isolate_with(tmp_path, {"Sol Ring": 2}, None)
+    profile = read_profile(tmp_path)
+    assert (profile.grace, profile.isolate) == ({"Sol Ring": 2.0}, None)
+
+
+def test_settings_saved_without_grace_leave_the_isolate_as_it_is(tmp_path: Path) -> None:
+    write(tmp_path, WITH_GRACE + "\n[isolate]\ngrace_cards = 2\n")
+    save_settings(tmp_path, DECK, adjacent=[], ignore=[], tag_search=True)
+    assert read_profile(tmp_path).isolate == 2
 
 
 BOM = b"\xef\xbb\xbf"

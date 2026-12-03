@@ -7,11 +7,14 @@ sources then pool by their list counts. A card counts once per list.
 
 A deck can name grace cards (ADR 0039): a list holding one weighs its factor more, so the lists that play
 like the deck count for more. The factors multiply, capped at MAX_GRACE, before the weights are scaled.
+A deck can also isolate (ADR 0070): only the lists holding enough grace cards count, as long as
+MIN_ISOLATED_LISTS of them do.
 
 A card is only an idea when the lower bound of its share is high enough: the Wilson score interval, taken on
 the Kish effective sample size of the weights, so a few heavy lists count as the few they are.
 """
 
+import logging
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -23,6 +26,8 @@ from commander.deckcache import Clock
 from commander.metadata import MetaData, PeerList, listed_entries
 from commander.tournaments import Entry
 
+log = logging.getLogger(__name__)
+
 # A list or deck weighs half as much for every 30 days since its tournament or last update.
 HALF_LIFE_DAYS = 30.0
 # The event size a placement counts once over (ADR 0026).
@@ -33,6 +38,10 @@ MIN_SIZE_FACTOR = 0.25
 WILSON_Z = 1.96
 # The most a grace card's factor, or the product of several, can multiply a list's weight by.
 MAX_GRACE = 10.0
+# Isolating needs this many lists holding the grace cards: under it one list moves a share by 20 points or
+# more, so the soft weights are used. The same order as meta.MIN_PEER_LISTS (3) and THIN_LISTS (10), which
+# this module cannot import.
+MIN_ISOLATED_LISTS = 5
 # A card is an idea when the Wilson lower bound of its weighted share reaches this. A backtest's best F1 was
 # at 0.32; 0.30 is within noise of it and was chosen for recall.
 IDEA_LOWER_BOUND = 0.30
@@ -60,6 +69,27 @@ class WeightedShare:
 
 
 @dataclass(slots=True, frozen=True)
+class Isolation:
+    """What the profile's isolate setting did: it asked for lists holding `minimum` grace cards, `matched` of
+    the `read` lists did, and `applied` says whether only those were counted."""
+
+    minimum: int
+    matched: int
+    read: int
+    applied: bool
+
+    @property
+    def note(self) -> str | None:
+        """Why the setting was not applied; None when it was."""
+        if self.applied:
+            return None
+        return (
+            f"isolating lists with {self.minimum}+ grace cards matched only {self.matched} of {self.read}, "
+            f"under the {MIN_ISOLATED_LISTS} needed: using the grace weights alone"
+        )
+
+
+@dataclass(slots=True, frozen=True)
 class ShareTable:
     """Every card's weighted share, by `card_key`; falsy when no list was read."""
 
@@ -68,8 +98,10 @@ class ShareTable:
     absent: WeightedShare
     # The Kish effective sample size of every list's weight; 0 when no list was read.
     effective_n: float = 0.0
-    # How many of the lists read hold at least one grace card.
+    # How many of the lists counted (only the kept ones when isolating) hold at least one grace card.
     graced: int = 0
+    # What the isolate setting did; None when the profile does not ask for it or no list was read.
+    isolation: Isolation | None = None
 
     def __bool__(self) -> bool:
         return self.absent.total > 0
@@ -130,12 +162,14 @@ def placement_weight(entry: Entry) -> float:
 
 
 def weighted_shares(
-    data: MetaData | None, *, now: Clock, grace: Mapping[str, float] = NO_GRACE
+    data: MetaData | None, *, now: Clock, grace: Mapping[str, float] = NO_GRACE, isolate: int | None = None
 ) -> ShareTable:
     """Each card's weighted share of the commander's lists with a decklist in the window and of its recent
     Archidekt and Moxfield decks; NO_SHARES when there are none.
 
     grace maps `card_key`s to the factor a list holding the card weighs more by (the profile's, ADR 0039).
+    isolate counts only the lists and decks holding at least that many grace cards (ADR 0070), unless fewer
+    than MIN_ISOLATED_LISTS do: then every list counts, and the table's `isolation` says so.
     """
     if data is None:
         return NO_SHARES
@@ -144,10 +178,14 @@ def weighted_shares(
     peers = data.peers.data.decks if data.peers.data else ()
     held_in_lists = [_keys(c.name for c in e.cards) for e in lists]
     held_in_decks = [_keys(p.cards) for p in peers]
-    meta = _Source.of(held_in_lists, _graced([_list_weight(e, moment) for e in lists], held_in_lists, grace))
-    archidekt = _Source.of(
-        held_in_decks, _graced([_deck_weight(p, moment) for p in peers], held_in_decks, grace)
-    )
+    list_weights = [_list_weight(e, moment) for e in lists]
+    deck_weights = [_deck_weight(p, moment) for p in peers]
+    isolation = _isolation(isolate, [*held_in_lists, *held_in_decks], grace)
+    if isolation and isolation.applied:
+        held_in_lists, list_weights = _holding(held_in_lists, list_weights, grace, isolation.minimum)
+        held_in_decks, deck_weights = _holding(held_in_decks, deck_weights, grace, isolation.minimum)
+    meta = _Source.of(held_in_lists, _graced(list_weights, held_in_lists, grace))
+    archidekt = _Source.of(held_in_decks, _graced(deck_weights, held_in_decks, grace))
     total = meta.total + archidekt.total
     if not total:
         return NO_SHARES
@@ -166,7 +204,34 @@ def weighted_shares(
         WeightedShare(0.0, 0, total, meta.share_of(_NO_CARD), archidekt.share_of(_NO_CARD)),
         effective_sample_size([*meta.scaled, *archidekt.scaled]),
         graced_count([*held_in_lists, *held_in_decks], grace),
+        isolation,
     )
+
+
+def _isolation(
+    isolate: int | None, held: Sequence[frozenset[str]], grace: Mapping[str, float]
+) -> Isolation | None:
+    """What isolating on `isolate` grace cards does to these lists; None when it is not asked for or there
+    are no lists. A fallback is logged here, so no caller can leave it silent."""
+    if isolate is None or not held:
+        return None
+    matched = sum(_holds(keys, grace, isolate) for keys in held)
+    isolation = Isolation(isolate, matched, len(held), matched >= MIN_ISOLATED_LISTS)
+    if isolation.note:
+        log.warning("%s", isolation.note)
+    return isolation
+
+
+def _holds(keys: frozenset[str], grace: Mapping[str, float], minimum: int) -> bool:
+    return len(keys.intersection(grace)) >= minimum
+
+
+def _holding(
+    held: Sequence[frozenset[str]], weights: Sequence[float], grace: Mapping[str, float], minimum: int
+) -> tuple[list[frozenset[str]], list[float]]:
+    """The lists holding at least `minimum` grace cards, with their weights."""
+    kept = [(keys, w) for keys, w in zip(held, weights, strict=True) if _holds(keys, grace, minimum)]
+    return [keys for keys, _ in kept], [w for _, w in kept]
 
 
 def grace_factor(held: Iterable[str], grace: Mapping[str, float]) -> float:

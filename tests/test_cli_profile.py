@@ -93,6 +93,7 @@ def test_profile_is_shown_and_unknown_tags_are_warned(
         "ideas also from: The Gitrog Monster; Tevesh Szat, Doom of Fools + Kodama of the East Tree",
         "search decks by tag: on",
         "grace cards: -",
+        "isolate lists holding: -",
         "from Archidekt:",
         "  Dwarves (deck tag): types Dwarf",
         "  Vehicles (deck tag): types Vehicle",
@@ -114,6 +115,20 @@ def test_profile_lists_its_grace_cards_with_their_factors(
     assert "grace cards: Basalt Monolith \u00d73, Rings of Brighthearth \u00d72.5" in out.splitlines()
     data = json.loads(profile(["magda", "--json"], tmp_path, own_cache)[1])
     assert data["grace"] == {"Basalt Monolith": 3.0, "Rings of Brighthearth": 2.5}
+    assert data["isolate"] is None
+
+
+def test_profile_shows_the_isolate_setting(tmp_path: Path, raw_deck: Json, own_cache: Path) -> None:
+    synced(tmp_path, raw_deck)
+    isolating = PROFILE + GRACE + "\n[isolate]\ngrace_cards = 2\n"
+    (deck_folder(tmp_path) / PROFILE_FILE).write_text(isolating, encoding="utf-8")
+    code, out, _ = profile(["magda"], tmp_path, own_cache)
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[lines.index("grace cards: Basalt Monolith ×3, Rings of Brighthearth ×2.5") + 1] == (
+        "isolate lists holding: at least 2 grace cards"
+    )
+    assert json.loads(profile(["magda", "--json"], tmp_path, own_cache)[1])["isolate"] == 2
 
 
 def test_profile_says_the_tag_search_is_off_by_default(

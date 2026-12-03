@@ -140,7 +140,6 @@ from commander.weightedshare import (
     WeightedShare,
     share_label,
     share_tip,
-    weighted_shares,
 )
 
 if TYPE_CHECKING:
@@ -1180,6 +1179,7 @@ class Desk:
             "tagSearch": profile.tag_search,
             "grace": [{"name": name, "factor": factor} for name, factor in profile.grace.items()],
             "maxGrace": MAX_GRACE,
+            "isolate": profile.isolate,
             "themes": [{"name": t.name, "kind": t.source.value} for t in derived.themes],
             "leanings": [leaning.tag for leaning in leanings],
             "maxAdjacent": MAX_ADJACENT,
@@ -1208,21 +1208,24 @@ class Desk:
         return {"tags": [{"name": tag.slug, "cards": tag.cards} for tag in found]}
 
     @_guarded
-    def save_settings(
+    def save_settings(  # noqa: PLR0917 — the page's bridge passes positionals
         self,
         deck_id: int,
         adjacent: list[list[str]],
         ignore: list[str],
         tag_search: bool,  # noqa: FBT001 — the page's bridge passes positionals
         grace: object,
+        isolate: object = None,
     ) -> Json:
-        """Write the adjacent commanders, tag search, ignored themes and grace cards ([{name, factor}]) into
-        profile.toml, comments kept. A new grace card is written under the name the card data gives it."""
+        """Write the adjacent commanders, tag search, ignored themes, grace cards ([{name, factor}]) and the
+        isolate setting (the grace cards a list must hold; None for off) into profile.toml, comments kept. A
+        new grace card is written under the name the card data gives it."""
         with self._writing("settings save", "save the settings", deck_id) as busy:
             if busy:
                 return busy
             stored = self._stored(deck_id)
             typed = _grace_from_page(grace)
+            isolate_cards = _isolate_from_page(isolate)
             held = {card_key(name) for name in read_profile(stored.folder).grace}
             cards: dict[str, float] = {}
             named: list[list[str]] = []
@@ -1254,6 +1257,7 @@ class Desk:
                     ignore=ignore,
                     tag_search=tag_search,
                     grace=cards,
+                    isolate=isolate_cards,
                 )
                 self._refresh_considering(deck_id, db, fallback_bracket=self._floor(stored.deck))
         return self.settings(deck_id)
@@ -1837,8 +1841,7 @@ class Desk:
         known = self._tables.get(deck.id)
         if known is not None and known[0] == stamp:
             return known[1]
-        grace = read_profile(stored.folder).grace_by_key()
-        table = weighted_shares(self._pool(deck), now=self._now, grace=grace)
+        table = read_profile(stored.folder).shares(self._pool(deck), self._now)
         self._tables[deck.id] = (stamp, table)
         return table
 
@@ -2122,13 +2125,35 @@ def _grace_from_page(entries: object) -> dict[str, float]:
     return found
 
 
+def _isolate_from_page(value: object) -> int | None:
+    """The panel's isolate setting: a whole number of grace cards, or None for off; ProfileError otherwise.
+
+    The range, 1 to the number of grace cards, is the profile's to check once the cards are known."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ProfileError("isolate must be a whole number of grace cards, or empty")
+    return value
+
+
 def _grace_json(profile: Profile, shares: ShareTable) -> Json:
-    """The deck's grace cards with their factors, and how many of the lists read hold at least one."""
-    return {
+    """The deck's grace cards with their factors, how many of the lists counted hold at least one, and, when
+    the profile isolates, what that did (`isolation`)."""
+    view: Json = {
         "cards": [{"name": name, "factor": factor} for name, factor in profile.grace.items()],
         "holding": shares.graced,
         "lists": shares.absent.total,
     }
+    isolation = shares.isolation
+    if isolation:
+        view["isolation"] = {
+            "minimum": isolation.minimum,
+            "matched": isolation.matched,
+            "read": isolation.read,
+            "applied": isolation.applied,
+            "note": isolation.note,
+        }
+    return view
 
 
 def _share_json(share: WeightedShare | None) -> Json | None:

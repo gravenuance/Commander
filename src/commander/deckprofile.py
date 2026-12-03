@@ -11,9 +11,11 @@ from typing import cast
 from commander.answers import card_key
 from commander.carddb import CardDb, Role, Theme, name_keys
 from commander.config import ConfigError, parse_targets
+from commander.deckcache import Clock
 from commander.fsutil import write_text_atomic
+from commander.metadata import MetaData
 from commander.models import Deck
-from commander.weightedshare import MAX_GRACE
+from commander.weightedshare import MAX_GRACE, ShareTable, weighted_shares
 
 PROFILE_FILE = "profile.toml"
 # The name ideas give the themes a profile.toml names itself.
@@ -40,6 +42,7 @@ _TOP_KEYS = frozenset(
         "key_cards",
         "ideas",
         "grace",
+        "isolate",
     }
 )
 # Tables that older versions wrote and nothing reads now (ADR 0057): a profile that still has one stays valid.
@@ -50,6 +53,7 @@ _EXCLUDE_KEYS = _THEME_KEYS | {"cards"}
 _KEEP_KEYS = frozenset({"cards", "categories"})
 _IDEAS_KEYS = frozenset({"commanders", "tag_search"})
 _KEY_CARDS_KEYS = frozenset({"ignore"})
+_ISOLATE_KEYS = frozenset({"grace_cards"})
 
 
 class ProfileError(ConfigError):
@@ -94,16 +98,24 @@ class Profile:
     tag_search: bool = False
     # Cards that weigh a list holding them more in this deck's shares (ADR 0039): name as written, factor.
     grace: Mapping[str, float] = field(default_factory=dict[str, float])
+    # Count only the lists holding at least this many grace cards, when enough do (ADR 0070); None counts all.
+    isolate: int | None = None
 
     def __post_init__(self) -> None:
         if self.bracket_ceiling is not None and not 1 <= self.bracket_ceiling <= 5:  # noqa: PLR2004 — brackets 1..5
             raise ValueError(f"bracket_ceiling must be 1-5, got {self.bracket_ceiling}")
         if self.max_card_cents is not None and self.max_card_cents < 0:
             raise ValueError(f"max_card_cents must not be negative, got {self.max_card_cents}")
+        if self.isolate is not None and not 1 <= self.isolate <= len(self.grace):
+            raise ValueError(f"isolate must be 1-{len(self.grace)} (the grace cards), got {self.isolate}")
 
     def grace_by_key(self) -> dict[str, float]:
         """The grace factors by `card_key`, as `weighted_shares` takes them."""
         return {card_key(name): factor for name, factor in self.grace.items()}
+
+    def shares(self, data: MetaData | None, now: Clock) -> ShareTable:
+        """The deck's weighted shares under this profile's grace cards and isolate setting."""
+        return weighted_shares(data, now=now, grace=self.grace_by_key(), isolate=self.isolate)
 
     def keeps(self, name: str, categories: Iterable[str] = ()) -> bool:
         """Whether the profile keeps a deck card, by its name (either face) or one of its categories."""
@@ -167,6 +179,8 @@ def parse_profile(raw: Mapping[str, object], where: str) -> Profile:
     keep = _table(raw, "keep", _KEEP_KEYS, where)
     ideas = _table(raw, "ideas", _IDEAS_KEYS, where)
     key_cards = _table(raw, "key_cards", _KEY_CARDS_KEYS, where)
+    isolate = _table(raw, "isolate", _ISOLATE_KEYS, where)
+    grace = _grace(raw.get("grace"), where)
     return Profile(
         archetype=_text(raw.get("archetype"), "archetype", where) or "",
         bracket_ceiling=_whole(raw.get("bracket_ceiling"), "bracket_ceiling", where, 1, 5),
@@ -181,7 +195,8 @@ def parse_profile(raw: Mapping[str, object], where: str) -> Profile:
         ignore_keys=_strings(key_cards, "ignore", "key_cards", where),
         adjacent=_commander_groups(ideas.get("commanders"), where),
         tag_search=_flag(ideas.get("tag_search"), "ideas.tag_search", where),
-        grace=_grace(raw.get("grace"), where),
+        grace=grace,
+        isolate=_isolate(isolate.get("grace_cards"), len(grace), where),
     )
 
 
@@ -375,6 +390,15 @@ def _grace(value: object, where: str) -> dict[str, float]:
         seen.add(card_key(name))
         found[name] = float(factor)
     return found
+
+
+def _isolate(value: object, grace_cards: int, where: str) -> int | None:
+    key = "isolate.grace_cards"
+    if value is None:
+        return None
+    if not grace_cards:
+        raise ProfileError(f"{where}: {key} needs at least one card under [grace]")
+    return _whole(value, key, where, 1, grace_cards)
 
 
 def _flag(value: object, key: str, where: str) -> bool:

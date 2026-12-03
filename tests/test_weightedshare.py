@@ -10,7 +10,9 @@ from commander.peersearch import PeerDeck
 from commander.weightedshare import (
     IDEA_LOWER_BOUND,
     MAX_GRACE,
+    MIN_ISOLATED_LISTS,
     MIN_SIZE_FACTOR,
+    Isolation,
     ShareTable,
     SourceShare,
     WeightedShare,
@@ -331,6 +333,112 @@ def test_meta_lists_and_decks_are_both_weighted_and_each_source_scales_on_its_ow
     assert (basalt.share, basalt.count, basalt.total) == (pytest.approx(0.75), 2, 4)
     assert share_of(table, "Fury").share == pytest.approx(0.25)
     assert table.graced == 2
+
+
+def test_isolating_counts_only_the_lists_and_decks_holding_enough_grace_cards() -> None:
+    both = {"basalt monolith": 3.0, "rings of brighthearth": 2.0}
+    lists = [
+        entry(1, 16, 4, ["Basalt Monolith", "Rings of Brighthearth", "Fury"]),
+        entry(1, 16, 4, ["Basalt Monolith", "Rings of Brighthearth", "Sol Ring"]),
+        entry(1, 16, 4, ["Basalt Monolith", "Mind Stone"]),
+        entry(1, 16, 4, ["Fury"]),
+    ]
+    decks = [
+        peer_at(1, ["Basalt Monolith", "Rings of Brighthearth", "Fury"]),
+        peer_at(2, ["Basalt Monolith", "Rings of Brighthearth", "Mind Stone"]),
+        peer_at(3, ["Basalt Monolith", "Rings of Brighthearth"]),
+        peer_at(4, ["Rings of Brighthearth", "Sol Ring"]),
+        peer_at(5, ["Sol Ring"]),
+    ]
+    table = weighted_shares(meta_data(lists, decks), now=lambda: NOW, grace=both, isolate=2)
+    # Two meta lists and three decks hold both: five, the smallest set that is judged. All weigh 3 x 2, so the
+    # scaled weights are 1 and each share is a count out of five.
+    assert table.isolation == Isolation(minimum=2, matched=5, read=9, applied=True)
+    assert share_of(table, "Basalt Monolith").share == pytest.approx(1.0)
+    assert share_of(table, "Rings of Brighthearth").share == pytest.approx(1.0)
+    fury = share_of(table, "Fury")
+    assert fury.share == pytest.approx(0.4)
+    assert (fury.count, fury.total) == (2, 5)
+    assert fury.meta is not None
+    assert (fury.meta.share, fury.meta.count, fury.meta.total) == (pytest.approx(0.5), 1, 2)
+    assert fury.archidekt is not None
+    assert (fury.archidekt.share, fury.archidekt.count, fury.archidekt.total) == (pytest.approx(1 / 3), 1, 3)
+    # Sol Ring is in the one meta list that is kept, not in the deck and list that were left out.
+    assert share_of(table, "Sol Ring").share == pytest.approx(0.2)
+    assert share_of(table, "Mind Stone").share == pytest.approx(0.2)
+    assert table.absent.total == 5
+    assert table.graced == 5
+    assert table.effective_n == pytest.approx(5.0)
+
+
+def test_the_grace_factors_still_weigh_the_lists_that_are_kept() -> None:
+    grace = {"basalt monolith": 3.0, "rings of brighthearth": 2.0}
+    decks = [
+        peer_at(1, ["Basalt Monolith", "Rings of Brighthearth"]),
+        peer_at(2, ["Basalt Monolith", "Sol Ring"]),
+        peer_at(3, ["Rings of Brighthearth"]),
+        peer_at(4, ["Rings of Brighthearth"]),
+        peer_at(5, ["Basalt Monolith"]),
+        peer_at(6, ["Fury"]),
+    ]
+    table = weighted_shares(meta_data([], decks), now=lambda: NOW, grace=grace, isolate=1)
+    # The fury deck is out. The five kept weigh 6, 3, 2, 2, 3: 16 in all, a mean of 3.2.
+    assert table.isolation == Isolation(minimum=1, matched=5, read=6, applied=True)
+    assert share_of(table, "Basalt Monolith").share == pytest.approx(12 / 16)
+    assert share_of(table, "Rings of Brighthearth").share == pytest.approx(10 / 16)
+    assert share_of(table, "Sol Ring").share == pytest.approx(3 / 16)
+    assert share_of(table, "Fury").share == 0.0
+    assert share_of(table, "Fury").total == 5
+    assert share_of(table, "Basalt Monolith").meta is None
+
+
+def test_too_few_matching_lists_fall_back_to_the_soft_weights_and_say_so(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    assert MIN_ISOLATED_LISTS == 5
+    decks = [
+        peer_at(1, ["Basalt Monolith", "Sol Ring"]),
+        peer_at(2, ["Basalt Monolith", "Sol Ring"]),
+        peer_at(3, ["Basalt Monolith"]),
+        peer_at(4, ["Basalt Monolith"]),
+        peer_at(5, ["Sol Ring"]),
+        peer_at(6, ["Fury"]),
+    ]
+    with caplog.at_level("WARNING"):
+        table = weighted_shares(
+            meta_data([], decks), now=lambda: NOW, grace={"basalt monolith": 3.0}, isolate=1
+        )
+    # Four decks hold the card: one short of the minimum, so every deck counts, the four at 3 and two at 1.
+    assert table.isolation == Isolation(minimum=1, matched=4, read=6, applied=False)
+    assert table.isolation is not None
+    assert table.isolation.note == (
+        "isolating lists with 1+ grace cards matched only 4 of 6, under the 5 needed: "
+        "using the grace weights alone"
+    )
+    assert share_of(table, "Basalt Monolith").share == pytest.approx(12 / 14)
+    assert share_of(table, "Sol Ring").share == pytest.approx(7 / 14)
+    assert share_of(table, "Fury").share == pytest.approx(1 / 14)
+    assert table.absent.total == 6
+    assert table.graced == 4
+    assert "matched only 4 of 6" in caplog.text
+
+
+def test_the_note_names_how_many_grace_cards_a_list_must_hold() -> None:
+    fallback = Isolation(minimum=2, matched=1, read=30, applied=False)
+    assert fallback.note == (
+        "isolating lists with 2+ grace cards matched only 1 of 30, under the 5 needed: "
+        "using the grace weights alone"
+    )
+    assert Isolation(minimum=2, matched=7, read=30, applied=True).note is None
+
+
+def test_no_isolate_setting_gives_the_same_table_with_no_isolation() -> None:
+    data = meta_data(TOP_CUT_LISTS, four_decks())
+    grace = {"basalt monolith": 3.0}
+    plain = weighted_shares(data, now=lambda: NOW, grace=grace)
+    assert plain.isolation is None
+    assert weighted_shares(data, now=lambda: NOW, grace=grace, isolate=None) == plain
+    assert weighted_shares(None, now=lambda: NOW, isolate=2).isolation is None
 
 
 def test_a_card_is_an_idea_from_a_lower_bound_of_30_percent() -> None:

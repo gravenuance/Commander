@@ -179,7 +179,10 @@ function graceLine(grace, limit = Infinity) {
   const named = grace.cards.slice(0, limit).map((c) => `${c.name} ×${c.factor}`).join(", ");
   const rest = grace.cards.length - limit;
   const names = rest > 0 ? `${named} +${rest} more` : named;
-  return `Weighted toward lists with ${names}: ${grace.holding} of ${grace.lists} ${grace.holding === 1 ? "holds" : "hold"} one`;
+  const isolation = grace.isolation;
+  if (isolation?.applied) return `Counting only lists with ${isolation.minimum}+ of ${names}: ${isolation.matched} of ${isolation.read} lists`;
+  const line = `Weighted toward lists with ${names}: ${grace.holding} of ${grace.lists} ${grace.holding === 1 ? "holds" : "hold"} one`;
+  return isolation ? `${line} (${isolation.note})` : line;
 }
 
 // A panel that loads an answer for the open deck and draws it. `load()` drops an answer that arrives after
