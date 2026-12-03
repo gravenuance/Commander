@@ -211,7 +211,9 @@ function setupSettings() {
   $("settings-tag-search").addEventListener("change", (event) => { settingsState.tagSearch = event.target.checked; });
   $("settings-grace-add").addEventListener("click", addGrace);
   $("settings-isolate").addEventListener("input", (event) => {
-    settingsState.isolate = event.target.value.trim() === "" ? null : Number(event.target.value);
+    // A number box reports "" for text it cannot parse ("2e"); NaN keeps that from saving as "off".
+    const { value, validity } = event.target;
+    settingsState.isolate = validity?.badInput ? Number.NaN : value.trim() === "" ? null : Number(value);
   });
   for (const id of ["settings-grace-name", "settings-grace-factor"]) {
     $(id).addEventListener("keydown", (event) => {

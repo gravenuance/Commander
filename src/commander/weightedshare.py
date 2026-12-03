@@ -98,7 +98,7 @@ class ShareTable:
     absent: WeightedShare
     # The Kish effective sample size of every list's weight; 0 when no list was read.
     effective_n: float = 0.0
-    # How many of the lists read hold at least one grace card.
+    # How many of the lists counted (only the kept ones when isolating) hold at least one grace card.
     graced: int = 0
     # What the isolate setting did; None when the profile does not ask for it or no list was read.
     isolation: Isolation | None = None

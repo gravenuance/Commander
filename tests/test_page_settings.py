@@ -342,6 +342,19 @@ def test_the_isolate_box_shows_the_profiles_setting_and_saves_with_the_rest() ->
     assert seen["closed"] is True
 
 
+def test_text_the_isolate_box_cannot_read_is_refused_not_saved_as_off() -> None:
+    # A browser's number box reports "" with validity.badInput for text like "2e".
+    seen = run("""
+    stub.save_settings = async () => answer();
+    await open({ isolate: 2 });
+    $("settings-isolate").validity = { badInput: true };
+    await type($("settings-isolate"), "");
+    await fire($("settings-save"), "click");
+    return [saves().length, $("settings-error").textContent, $("settings-dialog").open];
+    """)
+    assert seen == [0, "Isolate: enter a whole number from 1 to 2.", True]
+
+
 def test_a_deck_without_the_setting_leaves_the_isolate_box_empty() -> None:
     assert run("await open(); return $('settings-isolate').value;") == ""
 

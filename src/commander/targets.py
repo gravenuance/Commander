@@ -22,7 +22,7 @@ from commander.models import COMMANDER_CATEGORY, Deck
 from commander.peercounts import PeerCounts, peer_counts
 from commander.spellbook import BracketEstimate, ComboDetail
 from commander.suggest import fills_role, protected_cards, role_count
-from commander.weightedshare import ShareTable, share_reason, weighted_shares
+from commander.weightedshare import ShareTable, share_reason
 
 log = logging.getLogger(__name__)
 
@@ -127,7 +127,7 @@ def deck_cut_rules(
     """
     peers = data.peers.data.decks if data is not None and data.peers.data else ()
     if shares is None:
-        shares = weighted_shares(data, now=now, grace=profile.grace_by_key(), isolate=profile.isolate)
+        shares = profile.shares(data, now)
     ignored = {name.strip().casefold() for name in profile.ignore_themes}
     leanings = find_leanings(main, peers, db, ignore=ignored)
     tag_ids = db.tag_ids([*profile.themes.tags, *(leaning.tag for leaning in leanings)])

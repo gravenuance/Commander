@@ -140,7 +140,6 @@ from commander.weightedshare import (
     WeightedShare,
     share_label,
     share_tip,
-    weighted_shares,
 )
 
 if TYPE_CHECKING:
@@ -1842,10 +1841,7 @@ class Desk:
         known = self._tables.get(deck.id)
         if known is not None and known[0] == stamp:
             return known[1]
-        profile = read_profile(stored.folder)
-        table = weighted_shares(
-            self._pool(deck), now=self._now, grace=profile.grace_by_key(), isolate=profile.isolate
-        )
+        table = read_profile(stored.folder).shares(self._pool(deck), self._now)
         self._tables[deck.id] = (stamp, table)
         return table
 

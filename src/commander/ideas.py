@@ -68,7 +68,7 @@ from commander.spellbook import ComboMatches
 from commander.store import StoredDeck
 from commander.suggest import IdeaFilter, combo_pieces, name_keys_of, role_count
 from commander.themereading import read_deck_themes
-from commander.weightedshare import NO_SHARES, ShareTable, SourceShare, weighted_shares
+from commander.weightedshare import NO_SHARES, ShareTable, SourceShare
 
 MAX_PER_SOURCE = 50
 # The reason `suggest --to-board` gives an idea for a role the deck holds too few of.
@@ -199,16 +199,12 @@ def deck_shares(
     when the profile's isolate setting could not be applied (once, when the shares are worked out)."""
 
     def shares() -> ShareTable:
-        table = _profile_shares(read_profile(stored.folder), data, now)
+        table = read_profile(stored.folder).shares(data, now)
         if warn and table.isolation and table.isolation.note:
             warn(f"{stored.deck.short_name}: {table.isolation.note}")
         return table
 
     return cache(shares)
-
-
-def _profile_shares(profile: Profile, data: MetaData, now: Clock) -> ShareTable:
-    return weighted_shares(data, now=now, grace=profile.grace_by_key(), isolate=profile.isolate)
 
 
 def compile_ideas(
@@ -234,7 +230,7 @@ def compile_ideas(
     """
     deck = stored.deck
     profile = read_profile(stored.folder)
-    table = share_table() if share_table else _profile_shares(profile, data, now)
+    table = share_table() if share_table else profile.shares(data, now)
     ideas = staple_ideas(deck, all_staples(deck, data, db, is_staple=table.is_idea), data.since, table)
     ideas += adjacent_ideas(deck, adjacent, profile.adjacent, db)
     ideas += tagged_ideas(deck, tagged, db)
@@ -415,7 +411,7 @@ def rejudge_ideas(
     share_table is `deck_shares` when the caller shares it with other steps.
     """
     profile = read_profile(stored.folder)
-    table = share_table() if share_table else _profile_shares(profile, data, now)
+    table = share_table() if share_table else profile.shares(data, now)
 
     @cache
     def main() -> list[ResolvedCard]:
