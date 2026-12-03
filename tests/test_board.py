@@ -229,6 +229,44 @@ def test_applied_cards_are_final(tmp_path: Path, service: BoardService) -> None:
         service.decide(card.id, Status.APPLIED, Actor.YOU)
 
 
+def test_an_applied_cards_reason_can_be_corrected_and_the_correction_is_logged(
+    tmp_path: Path, service: BoardService
+) -> None:
+    card = service.propose("Lightning Bolt", Actor.CLAUDE, reason="wrong reason")
+    service.decide(card.id, Status.ADD, Actor.YOU, choice="Battered Golem")
+    service.mark_applied([card.id], Actor.YOU, "before cmdr apply")
+
+    updated = service.research(card.id, Actor.CLAUDE, reason="right reason")
+
+    stored = read_board(tmp_path).cards[0]
+    assert stored == updated
+    assert (stored.status, stored.choice, stored.replace) == (Status.APPLIED, "Battered Golem", ())
+    assert stored.reason == "right reason"
+    last = read_activity(tmp_path)[-1]
+    assert (last.actor, last.action, last.card, last.detail) == (
+        Actor.CLAUDE,
+        "researched",
+        "Lightning Bolt",
+        "reason",
+    )
+
+
+def test_an_applied_cards_cards_to_replace_stay_final(tmp_path: Path, service: BoardService) -> None:
+    card = service.propose("Lightning Bolt", Actor.CLAUDE, reason="a reason")
+    service.decide(card.id, Status.ADD, Actor.YOU, choice="Battered Golem")
+    service.mark_applied([card.id], Actor.YOU, "before cmdr apply")
+
+    with pytest.raises(BoardError, match="already in the deck"):
+        service.research(card.id, Actor.CLAUDE, replace_options=[ReplaceOption("Disruptor Flute")])
+    with pytest.raises(BoardError, match="already in the deck"):
+        service.research(
+            card.id, Actor.CLAUDE, reason="new", replace_options=[ReplaceOption("Disruptor Flute")]
+        )
+
+    stored = read_board(tmp_path).cards[0]
+    assert (stored.status, stored.reason, stored.replace) == (Status.APPLIED, "a reason", ())
+
+
 def holding(deck: Deck, *names: str) -> Deck:
     """The deck with these cards added to its main list."""
     golem = next(c for c in deck.main_cards if c.name == "Battered Golem")

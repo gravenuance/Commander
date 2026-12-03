@@ -826,12 +826,15 @@ class BoardService:
         reason: str | None = None,
         replace_options: Sequence[ReplaceOption] | None = None,
     ) -> BoardCard:
-        """Record research on a card: its reason, or the cards it could replace."""
+        """Record research on a card: its reason, or the cards it could replace.
+
+        An applied card is final except for its reason, which can still be corrected."""
         options = self._options(replace_options) if replace_options is not None else None
         bounded = _bounded(reason, MAX_REASON, "the reason") if reason is not None else None
         with self._editing() as (board, save):
             card = _require(board, key)
-            if card.status is Status.APPLIED:
+            applied = card.status is Status.APPLIED
+            if applied and options is not None:
                 raise BoardError(f"{card.name} is already in the deck")
             updated = replace(
                 card,
@@ -839,9 +842,11 @@ class BoardService:
                 replace=options if options is not None else card.replace,
                 updated_at=self._stamp(),
             )
-            if updated.choice is not None and updated.choice.casefold() not in {
-                o.name.casefold() for o in updated.replace
-            }:
+            if (
+                not applied
+                and updated.choice is not None
+                and updated.choice.casefold() not in {o.name.casefold() for o in updated.replace}
+            ):
                 updated = updated.with_status(Status.OPEN, choice=None)
             changed = [
                 what

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+- `cmdr board research --reason` now corrects the reason of a card already applied to the deck and logs it;
+  its status, cut and cards to replace stay final, so replace options are still refused for it.
+
 ## 1.11.0 - 2026-12-01
 
 ### Added
