@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.12.0 - 2026-12-03
+
 ### Added
 - An opt-in `[isolate] grace_cards = N` setting in a deck's profile (and a box in Settings) counts only the meta
   lists and recent decks holding at least N of its grace cards, so a minority build such as Glarb's Protean
