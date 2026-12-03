@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from commander import deckprofile
 from commander import desk as desk_module
 from commander.buy import BuyService
 from commander.carddb import CARD_DB_FILE
@@ -158,7 +159,7 @@ def test_signing_in_again_drops_the_shares_kept_for_the_last_account(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     computed: list[int] = []
-    real = desk_module.weighted_shares
+    real = deckprofile.weighted_shares
 
     def counting(
         data: MetaData | None, *, now: Clock, grace: Mapping[str, float], isolate: int | None
@@ -166,19 +167,22 @@ def test_signing_in_again_drops_the_shares_kept_for_the_last_account(
         computed.append(1)
         return real(data, now=now, grace=grace, isolate=isolate)
 
-    monkeypatch.setattr(desk_module, "weighted_shares", counting)
+    monkeypatch.setattr(deckprofile, "weighted_shares", counting)
     desk = env.desk()
     desk.sign_in("TESTER", PASSWORD)
     deck_id = int(cast("list[Json]", desk.decks()["decks"])[0]["id"])
 
+    # Signing in also merges the deck, which works out its own shares: count only the deck views'.
+    before = len(computed)
     desk.deck(deck_id)
     desk.deck(deck_id)
-    assert len(computed) == 1
+    assert len(computed) == before + 1
 
     desk.sign_out()
     desk.sign_in("TESTER", PASSWORD)
+    before = len(computed)
     desk.deck(deck_id)
-    assert len(computed) == 2
+    assert len(computed) == before + 1
 
 
 def test_the_first_deck_view_after_signing_in_to_an_account_with_decks_warms_its_other_decks(
