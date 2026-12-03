@@ -14,7 +14,7 @@ from typing import Any, cast
 import httpx
 import pytest
 
-from commander import deckprofile, ideas, syncrun
+from commander import ideas, syncrun
 from commander.archidekt import ArchidektSearch, parse_deck
 from commander.board import (
     Actor,
@@ -1248,13 +1248,14 @@ def test_a_decks_merge_works_out_the_weighted_shares_once_for_the_rejudge_the_re
     fake, stored = populated(tmp_path, raw_deck, card_db_file)
     seed_board(stored, card_db_file)
     worked_out: list[object] = []
-    original = deckprofile.weighted_shares
+    original = ideas.weighted_shares
 
     def counting(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
         worked_out.append(args)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(deckprofile, "weighted_shares", counting)
+    monkeypatch.setattr(ideas, "weighted_shares", counting)
+    monkeypatch.setattr(syncrun, "weighted_shares", counting, raising=False)
     stub_meta(monkeypatch)
     data = lists_with("High-Speed Hoverbike", 9)
     stub_gather(monkeypatch, lambda *_, **__: data)

@@ -11,11 +11,9 @@ from typing import cast
 from commander.answers import card_key
 from commander.carddb import CardDb, Role, Theme, name_keys
 from commander.config import ConfigError, parse_targets
-from commander.deckcache import Clock
 from commander.fsutil import write_text_atomic
-from commander.metadata import MetaData
 from commander.models import Deck
-from commander.weightedshare import MAX_GRACE, ShareTable, weighted_shares
+from commander.weightedshare import MAX_GRACE
 
 PROFILE_FILE = "profile.toml"
 # The name ideas give the themes a profile.toml names itself.
@@ -112,10 +110,6 @@ class Profile:
     def grace_by_key(self) -> dict[str, float]:
         """The grace factors by `card_key`, as `weighted_shares` takes them."""
         return {card_key(name): factor for name, factor in self.grace.items()}
-
-    def shares(self, data: MetaData | None, now: Clock) -> ShareTable:
-        """The deck's weighted shares under this profile's grace cards and isolate setting."""
-        return weighted_shares(data, now=now, grace=self.grace_by_key(), isolate=self.isolate)
 
     def keeps(self, name: str, categories: Iterable[str] = ()) -> bool:
         """Whether the profile keeps a deck card, by its name (either face) or one of its categories."""
