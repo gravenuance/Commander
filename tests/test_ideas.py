@@ -39,7 +39,7 @@ from commander.ideas import (
 from commander.meta import Basis, CardShare, Staples
 from commander.metadata import MetaData, PeerList, PeerLists, TaggedDecks
 from commander.models import Deck
-from commander.peersearch import Site
+from commander.peersearch import PeerDeck, Site
 from commander.spellbook import BracketTag, ComboMatches, deck_request, parse_matches
 from commander.store import StoredDeck
 from commander.suggest import combos_cache, fresh_saved_combos
@@ -496,12 +496,12 @@ def test_adjacent_and_tagged_ideas_are_in_score_order_too(deck: Deck, db: CardDb
     # Signet 6 of 8, 0.75 x 1.25; Hoverbike 7 of 8, 0.875.
     groups = [("Gitrog",)]
     favoured_first = ["Arcane Signet", "High-Speed Hoverbike"]
-    assert [i.name for i in adjacent_ideas(turbo, decks, groups, db)] == favoured_first
+    assert [i.name for i in adjacent_ideas(turbo, decks, groups, db, now=lambda: NOW)] == favoured_first
     assert [
-        i.name for i in tagged_ideas(turbo, [TaggedDecks("Landfall", tuple(decks))], db)
+        i.name for i in tagged_ideas(turbo, [TaggedDecks("Landfall", tuple(decks))], db, now=lambda: NOW)
     ] == favoured_first
     most_played_first = ["High-Speed Hoverbike", "Arcane Signet"]
-    assert [i.name for i in adjacent_ideas(deck, decks, groups, db)] == most_played_first
+    assert [i.name for i in adjacent_ideas(deck, decks, groups, db, now=lambda: NOW)] == most_played_first
 
 
 def pool_on_board(folder: Path, name: str) -> OriginPool | None:
@@ -515,7 +515,7 @@ def test_an_adjacent_idea_stores_how_many_of_its_pools_decks_play_it(
 ) -> None:
     (tmp_path / "profile.toml").write_text(ALIKE, encoding="utf-8")
     pool = [peer(1, ["Arcane Signet"]), peer(2, ["Arcane Signet"]), peer(3, []), peer(4, [])]
-    [idea] = adjacent_ideas(deck, pool, [("The Gitrog Monster",)], db)
+    [idea] = adjacent_ideas(deck, pool, [("The Gitrog Monster",)], db, now=lambda: NOW)
     assert idea.pool == OriginPool(2, 4)
     compile_ideas(StoredDeck(tmp_path, deck), meta_data([], []), db, now=lambda: NOW, adjacent=pool)
     assert pool_on_board(tmp_path, "Arcane Signet") == OriginPool(2, 4)
@@ -526,10 +526,100 @@ def test_a_tagged_idea_stores_the_pool_of_the_tag_that_found_it(
 ) -> None:
     half = tag_pool("Tokens", ["Arcane Signet"], ["Arcane Signet"], [], [])
     most = tag_pool("Landfall", ["Arcane Signet"], ["Arcane Signet"], ["Arcane Signet"], [])
-    [idea] = tagged_ideas(deck, [half, most], db)
+    [idea] = tagged_ideas(deck, [half, most], db, now=lambda: NOW)
     assert (idea.tag, idea.pool) == ("Landfall", OriginPool(3, 4))
     compile_ideas(StoredDeck(tmp_path, deck), meta_data([], []), db, now=lambda: NOW, tagged=[half, most])
     assert pool_on_board(tmp_path, "Arcane Signet") == OriginPool(3, 4)
+
+
+def aged_peer(deck_id: int, cards: list[str], days: int) -> PeerList:
+    return PeerList(
+        PeerDeck(deck_id, f"deck {deck_id}", "someone", 10, NOW - timedelta(days=days), 5), tuple(cards)
+    )
+
+
+# Two decks from today play the Signet and three from 90 days ago the Hoverbike. A deck of 90 days weighs
+# 0.125, so the Signet holds 2 of 2.375 of the weight (16/19) and the Hoverbike 0.375 of it (3/19).
+def recency_pool() -> list[PeerList]:
+    return [
+        *(aged_peer(i, ["Arcane Signet"], 0) for i in (1, 2)),
+        *(aged_peer(i, ["High-Speed Hoverbike"], 90) for i in (3, 4, 5)),
+    ]
+
+
+def test_a_newer_minority_of_the_alike_decks_makes_an_idea_and_an_older_majority_does_not(
+    deck: Deck, db: CardDb, tmp_path: Path
+) -> None:
+    (tmp_path / "profile.toml").write_text(ALIKE, encoding="utf-8")
+    added = compile_ideas(
+        StoredDeck(tmp_path, deck), meta_data([], []), db, now=lambda: NOW, adjacent=recency_pool()
+    )
+    [signet] = added[Origin.ADJACENT]
+    assert signet.name == "Arcane Signet"
+    assert signet.reason == "in 2 of 5 recent Gitrog and Tevesh + Kodama decks, newer ones counting more"
+    assert pool_on_board(tmp_path, "Arcane Signet") == OriginPool(2, 5)
+
+
+def test_a_newer_minority_of_a_tags_decks_makes_an_idea_and_an_older_majority_does_not(
+    deck: Deck, db: CardDb, tmp_path: Path
+) -> None:
+    pool = TaggedDecks("Landfall", tuple(recency_pool()))
+    added = compile_ideas(StoredDeck(tmp_path, deck), meta_data([], []), db, now=lambda: NOW, tagged=[pool])
+    [signet] = added[Origin.TAGGED]
+    assert signet.name == "Arcane Signet"
+    assert signet.reason == "in 2 of 5 recent decks tagged Landfall, newer ones counting more"
+
+
+def test_a_pooled_idea_is_scored_by_its_recency_weighted_share(deck: Deck, db: CardDb) -> None:
+    [signet] = adjacent_ideas(deck, recency_pool(), [("Gitrog",)], db, now=lambda: NOW)
+    assert signet.score == pytest.approx(16 / 19)
+    assert signet.pool == OriginPool(2, 5)
+    [tagged] = tagged_ideas(deck, [TaggedDecks("Landfall", tuple(recency_pool()))], db, now=lambda: NOW)
+    assert tagged.score == pytest.approx(16 / 19)
+
+
+def test_a_reason_names_the_recency_only_when_the_plain_count_is_under_half(
+    deck: Deck, db: CardDb, tmp_path: Path
+) -> None:
+    (tmp_path / "profile.toml").write_text(ALIKE, encoding="utf-8")
+    pool = [
+        *(aged_peer(i, ["Arcane Signet"], 0) for i in (1, 2, 3)),
+        *(aged_peer(i, [], 90) for i in (4, 5)),
+    ]
+    added = compile_ideas(StoredDeck(tmp_path, deck), meta_data([], []), db, now=lambda: NOW, adjacent=pool)
+    [signet] = added[Origin.ADJACENT]
+    assert signet.reason == "in 3 of 5 recent Gitrog and Tevesh + Kodama decks"
+
+
+def test_a_rejudge_keeps_an_alike_idea_the_newer_decks_play_and_turns_down_one_the_older_decks_play(
+    deck: Deck, db: CardDb, tmp_path: Path
+) -> None:
+    (tmp_path / "profile.toml").write_text(ALIKE, encoding="utf-8")
+    kept = seed(tmp_path, deck, db, "Arcane Signet", Actor.CMDR, origin=Origin.ADJACENT)
+    dropped = seed(tmp_path, deck, db, "High-Speed Hoverbike", Actor.CMDR, origin=Origin.ADJACENT)
+    data = meta_data([], [peer(1, ["Mind Stone"])])
+
+    assert judge(tmp_path, deck, db, data, adjacent=recency_pool()) == ["High-Speed Hoverbike"]
+
+    assert card_state(tmp_path, kept)[0] is Status.OPEN
+    assert card_state(tmp_path, dropped) == (Status.REJECTED, "no longer makes the cut")
+
+
+def test_a_rejudge_keeps_a_tagged_idea_the_newer_decks_play_and_turns_down_one_the_older_decks_play(
+    deck: Deck, db: CardDb, tmp_path: Path
+) -> None:
+    (tmp_path / "profile.toml").write_text(TAG_SEARCH, encoding="utf-8")
+    deck = replace(deck, tags=("Dwarves", "Flash"))
+    seed_tagged = partial(seed, tmp_path, deck, db, source=Actor.CMDR, origin=Origin.TAGGED, tag="Dwarves")
+    kept = seed_tagged("Arcane Signet")
+    dropped = seed_tagged("High-Speed Hoverbike")
+    data = meta_data([], [peer(1, ["Mind Stone"])])
+    pool = TaggedDecks("Dwarves", tuple(recency_pool()))
+
+    assert judge(tmp_path, deck, db, data, tagged=[pool]) == ["High-Speed Hoverbike"]
+
+    assert card_state(tmp_path, kept)[0] is Status.OPEN
+    assert card_state(tmp_path, dropped) == (Status.REJECTED, "no longer makes the cut")
 
 
 def test_meta_and_deck_ideas_have_no_pool(deck: Deck, db: CardDb, tmp_path: Path) -> None:

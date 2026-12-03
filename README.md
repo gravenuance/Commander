@@ -511,7 +511,7 @@ lacks that its profile, bracket ceiling and budget allow:
 - **adjacent decks** ("Archidekt: alike commanders"): for a deck that plays unlike most decks of its
   commander. List the commanders that play like it under `[ideas] commanders` in its profile (at most eight,
   a partner pair as its own list). Their recent decks form one pool, and cards at least half the pool plays
-  become ideas. Each commander is searched over three pages per bracket (most viewed first, with the same view
+  become ideas, a deck weighing half as much for every 30 days since it was updated. Each commander is searched over three pages per bracket (most viewed first, with the same view
   bars) and read for up to a quarter of `peer_decks` decks, 15 of 60. A name alone takes every deck that
   commander leads, with a partner or Background or without; a pair takes the decks led by exactly that pair
   ([ADR 0053](docs/adr/0053-search-less-for-alike-commanders-and-deck-tags.md)).
@@ -523,7 +523,7 @@ lacks that its profile, bracket ceiling and budget allow:
   tag count as its cards: every artifact for *Artifacts*, every creature with power 2 or less for *Weenies*);
   no setting searches more. Each tag is a pool, read at the deck's bracket and the one above, two search pages
   per bracket (most viewed first, with the same view bars) and up to 10 decks. Cards at least half a pool
-  plays become ideas, labelled with the tag. Write the tag under `[themes] ignore` to stop using it. It is off
+  plays become ideas, labelled with the tag; newer decks count more here too. Write the tag under `[themes] ignore` to stop using it. It is off
   by default because the pools added almost nothing beyond the commander's own decks and each tag costs up to
   about a minute and a half on a first sync. Tagged ideas already on the board stay, but with the search off,
   or once their tag has left the deck or its three searched tags, each sync tests them by the commander's own
@@ -534,7 +534,9 @@ lacks that its profile, bracket ceiling and budget allow:
 A card is an idea from the first two when the lower bound of its weighted share reaches 0.30
 ([ADR 0026](docs/adr/0026-one-weighted-share-per-card.md)); it goes to the source that plays it more. Each
 source takes its ideas by its part of that share times the play-style weight (see *cEDH meta*), ideas within the deck's
-budget before the rest. An idea with no deck card to replace is still put on the board, under *No cut yet*
+budget before the rest. For alike and tagged ideas the share is the recency-weighted half of the pool: a card in
+4 of 9 decks can pass when the newer ones play it, and its reason then says "newer ones counting more"
+([ADR 0071](docs/adr/0071-recency-weights-in-the-alike-and-tagged-pools.md)). An idea with no deck card to replace is still put on the board, under *No cut yet*
 in the app. A turned-down card comes back when its share has risen 20 points. EDHREC is never asked.
 
 Searches and deck reads are paced and cached (see *Which Archidekt decks are read*), so the first sync of the

@@ -4,7 +4,8 @@
 ([ADR 0047](0047-tournament-lists-from-topdeck-with-a-key-per-user.md)) · Replaces [ADR 0014](0014-considered-compiled-on-every-sync.md) and
 [ADR 0015](0015-ideas-from-commanders-that-play-alike.md) · Extended by
 [ADR 0034](0034-fetch-the-decks-you-look-at-first.md) (the order a sync fetches in) · Amended in part by
-[ADR 0053](0053-search-less-for-alike-commanders-and-deck-tags.md) (the alike and tag search limits)
+[ADR 0053](0053-search-less-for-alike-commanders-and-deck-tags.md) (the alike and tag search limits) and
+[ADR 0071](0071-recency-weights-in-the-alike-and-tagged-pools.md) (recency weights in the pools)
 
 ## Context
 

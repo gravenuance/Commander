@@ -179,7 +179,7 @@ def weighted_shares(
     held_in_lists = [_keys(c.name for c in e.cards) for e in lists]
     held_in_decks = [_keys(p.cards) for p in peers]
     list_weights = [_list_weight(e, moment) for e in lists]
-    deck_weights = [_deck_weight(p, moment) for p in peers]
+    deck_weights = [deck_weight(p, moment) for p in peers]
     isolation = _isolation(isolate, [*held_in_lists, *held_in_decks], grace)
     if isolation and isolation.applied:
         held_in_lists, list_weights = _holding(held_in_lists, list_weights, grace, isolation.minimum)
@@ -269,7 +269,8 @@ def _list_weight(entry: Entry, moment: datetime) -> float:
     return recency_weight(list_age_days(entry, moment)) * placement_weight(entry)
 
 
-def _deck_weight(deck: PeerList, moment: datetime) -> float:
+def deck_weight(deck: PeerList, moment: datetime) -> float:
+    """What a peer deck weighs: half for every HALF_LIFE_DAYS since it was last updated."""
     return recency_weight((moment - deck.deck.updated_at) / timedelta(days=1))
 
 

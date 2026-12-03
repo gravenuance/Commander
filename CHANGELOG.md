@@ -9,6 +9,12 @@
   than 5 matching lists the shares keep the soft grace weights and say so in the app's breakdown, in the
   warnings of `cmdr sync` and in the log. `cmdr profile` shows the setting.
 
+### Changed
+- Alike-commander and tagged ideas now count newer decks more: a deck weighs half as much for every 30 days
+  since it was updated, as the commander's own decks do, and a card passes when half the pool's weight plays it.
+  A card in under half the decks can pass when the newer ones play it, and its reason then ends "newer ones
+  counting more" (ADR 0071).
+
 ### Fixed
 - `cmdr board research --reason` now corrects the reason of a card already applied to the deck and logs it;
   its status, cut and cards to replace stay final, so replace options are still refused for it (B36).

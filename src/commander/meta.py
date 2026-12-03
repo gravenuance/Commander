@@ -22,6 +22,7 @@ from commander.playstyle import NEUTRAL, Fit, PlayStyle, Weight, deck_play_style
 from commander.spellbook import ComboDetail
 from commander.suggest import deck_identity
 from commander.tournaments import CommanderStats, Entry
+from commander.weightedshare import deck_weight
 
 # Fewer lists with decklists than this is too few to judge a card by, whatever placed.
 THIN_LISTS = 10
@@ -229,21 +230,24 @@ def missing_staples(
     limit: int | None = MAX_ROWS,
     style: PlayStyle = NEUTRAL,
     is_staple: Callable[[str], bool] | None = None,
+    peer_weights: Sequence[float] | None = None,
 ) -> tuple[CardShare, ...]:
     """The staples the deck misses, highest share times play-style weight first.
 
     A card is a staple by the share thresholds, or by is_staple(name) when the caller judges it.
+    peer_weights gives each peer deck a weight in the peer share (ADR 0071); every deck counts one without.
     """
     in_deck = {card_key(card.name) for card in deck.main_cards}
     counts = _list_counts(performing)
     peer_counts = _peer_counts(peers)
+    peer_shares = _peer_shares(peers, peer_weights)
     basics = _basics(db, names.values())
     rows: list[CardShare] = []
     for key in set(counts) | set(peer_counts):
         if key in in_deck or key in basics:
             continue
         share = counts[key] / len(performing) if performing else 0.0
-        peer_share = peer_counts[key] / len(peers) if peers else 0.0
+        peer_share = peer_shares.get(key, 0.0)
         if is_staple is not None:
             wanted = is_staple(names[key])
         else:
@@ -318,19 +322,34 @@ class Staples:
     sites: str = Site.ARCHIDEKT.value
 
 
-def pool_staples(deck: Deck, pool: Sequence[PeerList], db: CardDb) -> tuple[CardShare, ...]:
-    """The cards at least half of a pool of Archidekt decks play that the deck misses, uncapped."""
+def pool_staples(deck: Deck, pool: Sequence[PeerList], db: CardDb, *, now: Clock) -> tuple[CardShare, ...]:
+    """The cards at least half of a pool of peer decks play that the deck misses, uncapped. The half is of
+    the decks' recency weights (ADR 0071); each row's `peer_lists` is still the plain count of decks."""
     names = _display_names((), pool, deck)
-    return missing_staples(deck, (), pool, names, db, limit=None, style=deck_play_style(deck))
+    return missing_staples(
+        deck,
+        (),
+        pool,
+        names,
+        db,
+        limit=None,
+        style=deck_play_style(deck),
+        peer_weights=_pool_weights(pool, now),
+    )
 
 
-def pool_staple_keys(pool: Sequence[PeerList]) -> frozenset[str] | None:
-    """The `card_key`s at least half of a pool of Archidekt decks play; None when the pool is too small to
-    name staples, the same bar `pool_staples` uses."""
+def pool_staple_keys(pool: Sequence[PeerList], *, now: Clock) -> frozenset[str] | None:
+    """The `card_key`s at least half of a pool of peer decks play, by recency weight; None when the pool is
+    too small to name staples, the same bar `pool_staples` uses."""
     if len(pool) < MIN_PEER_LISTS:
         return None
-    counts = _peer_counts(pool)
-    return frozenset(key for key, count in counts.items() if count / len(pool) >= PEER_STAPLE_SHARE)
+    shares = _peer_shares(pool, _pool_weights(pool, now))
+    return frozenset(key for key, share in shares.items() if share >= PEER_STAPLE_SHARE)
+
+
+def _pool_weights(pool: Sequence[PeerList], now: Clock) -> list[float]:
+    moment = now()
+    return [deck_weight(peer, moment) for peer in pool]
 
 
 def all_staples(
@@ -548,6 +567,18 @@ def _list_counts(entries: Iterable[Entry]) -> Counter[str]:
 
 def _peer_counts(peers: Iterable[PeerList]) -> Counter[str]:
     return Counter(key for p in peers for key in {card_key(name) for name in p.cards})
+
+
+def _peer_shares(peers: Sequence[PeerList], weights: Sequence[float] | None = None) -> dict[str, float]:
+    """Each card's share of the peer decks: the weight of the decks holding it over all their weight, every
+    deck weighing one without weights."""
+    weights = [1.0] * len(peers) if weights is None else weights
+    total = sum(weights)
+    held: defaultdict[str, float] = defaultdict(float)
+    for peer, weight in zip(peers, weights, strict=True):
+        for key in {card_key(name) for name in peer.cards}:
+            held[key] += weight
+    return {key: weight / total for key, weight in held.items()} if total > 0 else {}
 
 
 def _display_names(performing: Iterable[Entry], peers: Iterable[PeerList], deck: Deck) -> dict[str, str]:

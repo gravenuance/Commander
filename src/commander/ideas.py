@@ -5,7 +5,7 @@ recent Archidekt and Moxfield decks ("archidekt decks"), the latter at the deck'
 above; lower brackets get the peer decks' only. A card is one of these ideas when the lower bound of its
 weighted share, over every list read, reaches IDEA_LOWER_BOUND (ADR 0026); it belongs to the source that
 plays it more. An idea's score is that source's weighted share times its weight for the deck's play style
-(ADR 0031); adjacent and tagged ideas have no weighted share and use the pool's plain share.
+(ADR 0031); adjacent and tagged ideas have no such share and use the pool's recency-weighted one (ADR 0071).
 Each source puts at most MAX_PER_SOURCE ideas on the board, highest score first. An idea with no deck card
 to replace is still put on the board, where the app lists it as "No cut yet". A deck whose profile names
 commanders that play alike also gets the cards at least half of their pooled recent peer decks play
@@ -45,6 +45,7 @@ from commander.deckprofile import Profile, read_profile, resolve_themes
 from commander.deckthemes import merge_themes
 from commander.meta import (
     MIN_PEER_LISTS,
+    PEER_STAPLE_SHARE,
     Basis,
     CardShare,
     Staples,
@@ -143,10 +144,23 @@ def _staple_idea(deck: Deck, row: CardShare, staples: Staples, since: date, tabl
     return Idea(row.name, Origin.DECKS, reason, decks, multiplier=row.multiplier)
 
 
+def _pooled_reason(row: CardShare, total: int, decks: str) -> str:
+    """ "in 4 of 9 <decks>", with the recency named when the plain count is under half, since only the newer
+    decks' weight (ADR 0071) lets the card pass then."""
+    reason = f"in {row.peer_lists} of {total} {decks}"
+    return f"{reason}, newer ones counting more" if row.peer_lists / total < PEER_STAPLE_SHARE else reason
+
+
 def adjacent_ideas(
-    deck: Deck, pool: Sequence[PeerList], groups: Sequence[tuple[str, ...]], db: CardDb
+    deck: Deck,
+    pool: Sequence[PeerList],
+    groups: Sequence[tuple[str, ...]],
+    db: CardDb,
+    *,
+    now: Clock,
 ) -> list[Idea]:
-    """The staples of the adjacent commanders' pooled decks the deck misses, highest score first."""
+    """The staples of the adjacent commanders' pooled decks the deck misses, highest score first; newer
+    decks count more (ADR 0071)."""
     if not groups or len(pool) < MIN_PEER_LISTS:
         return []
     names = [" + ".join(short_commander_name(name) for name in group) for group in groups]
@@ -155,31 +169,31 @@ def adjacent_ideas(
         Idea(
             row.name,
             Origin.ADJACENT,
-            f"in {row.peer_lists} of {len(pool)} recent {who} decks",
+            _pooled_reason(row, len(pool), f"recent {who} decks"),
             row.peer_share,
             multiplier=row.multiplier,
             pool=OriginPool(row.peer_lists, len(pool)),
         )
-        for row in pool_staples(deck, pool, db)
+        for row in pool_staples(deck, pool, db, now=now)
         if row.fit is not Fit.OFF_PLAN
     ]
     return _best_first(ideas)
 
 
-def tagged_ideas(deck: Deck, pools: Sequence[TaggedDecks], db: CardDb) -> list[Idea]:
+def tagged_ideas(deck: Deck, pools: Sequence[TaggedDecks], db: CardDb, *, now: Clock) -> list[Idea]:
     """The staples of each tag's decks the deck misses; a card several tags' decks play belongs to the tag
-    playing it most (the first on a tie). Highest score first."""
+    playing it most (the first on a tie), newer decks counting more (ADR 0071). Highest score first."""
     best: dict[str, Idea] = {}
     for pool in pools:
         if len(pool.decks) < MIN_PEER_LISTS:
             continue
-        for row in pool_staples(deck, pool.decks, db):
+        for row in pool_staples(deck, pool.decks, db, now=now):
             if row.fit is Fit.OFF_PLAN:
                 continue
             idea = Idea(
                 row.name,
                 Origin.TAGGED,
-                f"in {row.peer_lists} of {len(pool.decks)} recent decks tagged {pool.tag}",
+                _pooled_reason(row, len(pool.decks), f"recent decks tagged {pool.tag}"),
                 row.peer_share,
                 pool.tag,
                 row.multiplier,
@@ -236,8 +250,8 @@ def compile_ideas(
     profile = read_profile(stored.folder)
     table = share_table() if share_table else _profile_shares(profile, data, now)
     ideas = staple_ideas(deck, all_staples(deck, data, db, is_staple=table.is_idea), data.since, table)
-    ideas += adjacent_ideas(deck, adjacent, profile.adjacent, db)
-    ideas += tagged_ideas(deck, tagged, db)
+    ideas += adjacent_ideas(deck, adjacent, profile.adjacent, db, now=now)
+    ideas += tagged_ideas(deck, tagged, db, now=now)
     shares = table.fractions() or None
     board = read_board(stored.folder)
     main = db.resolve(deck.main_cards)
@@ -400,11 +414,11 @@ def rejudge_ideas(
     Meta and Archidekt-deck ideas, and old pick-ups with no origin, are tested with `ShareTable.is_idea`,
     but only against sources read now: none without a list, no meta idea without the TopDeck lists and no
     deck idea without any peer decks (whichever site gave them, ADR 0066). An alike idea is tested by the
-    half of the pooled decks that plays it, a tagged one by its own tag's pool; `adjacent` is None when a
-    group's decks could not be read, and a pool too small to name staples judges nothing. An alike idea
-    whose commander groups the profile no longer lists, and a tagged one while the profile's tag search is
-    off, have lost their source: they face the commander's own test (`ShareTable.is_idea`) like a meta idea,
-    a failing one is turned down and a passing one relabelled to the source that plays it more
+    half of the pooled decks' recency weight that plays it, a tagged one by its own tag's pool; `adjacent`
+    is None when a group's decks could not be read, and a pool too small to name staples judges nothing. An
+    alike idea whose commander groups the profile no longer lists, and a tagged one while the profile's tag
+    search is off, have lost their source: they face the commander's own test (`ShareTable.is_idea`) like a
+    meta idea, a failing one is turned down and a passing one relabelled to the source that plays it more
     (`relabel_pooled_open`), nothing without a list read. An old `suggest --to-board` idea (by cmdr, no
     origin) is turned down once what it was filed for no longer holds: the deck holds its short role's
     target, it matches none of the deck's themes as `suggest` reads them now, or it completes no near-miss
@@ -443,8 +457,8 @@ def rejudge_ideas(
         data,
         table,
         profile,
-        None if adjacent is None else pool_staple_keys(adjacent),
-        {pool.tag.casefold(): pool_staple_keys(pool.decks) for pool in tagged},
+        None if adjacent is None else pool_staple_keys(adjacent, now=now),
+        {pool.tag.casefold(): pool_staple_keys(pool.decks, now=now) for pool in tagged},
         frozenset(tag.casefold() for tag in search_tags(stored.deck, profile, db)),
         lambda role: role_count(main(), role),
         piece_keys,
