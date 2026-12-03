@@ -172,7 +172,7 @@ def adjacent_ideas(
             _pooled_reason(row, len(pool), f"recent {who} decks"),
             row.peer_share,
             multiplier=row.multiplier,
-            pool=OriginPool(row.peer_lists, len(pool)),
+            pool=OriginPool(row.peer_lists, len(pool), row.peer_share),
         )
         for row in pool_staples(deck, pool, db, now=now)
         if row.fit is not Fit.OFF_PLAN
@@ -197,7 +197,7 @@ def tagged_ideas(deck: Deck, pools: Sequence[TaggedDecks], db: CardDb, *, now: C
                 row.peer_share,
                 pool.tag,
                 row.multiplier,
-                OriginPool(row.peer_lists, len(pool.decks)),
+                OriginPool(row.peer_lists, len(pool.decks), row.peer_share),
             )
             seen = best.get(row.name.casefold())
             if seen is None or idea.score > seen.score:

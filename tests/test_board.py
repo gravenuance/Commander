@@ -937,6 +937,21 @@ def test_an_ideas_pool_goes_through_the_board_file_as_origin_pool(
     assert saved["cards"][0]["originPool"] == {"count": 7, "total": 15}
 
 
+def test_a_pools_weighted_share_goes_through_the_board_file_and_is_its_share(
+    tmp_path: Path, service: BoardService
+) -> None:
+    pool = OriginPool(2, 5, 0.84213)
+    service.propose("Lightning Bolt", Actor.CMDR, origin=Origin.ADJACENT, origin_pool=pool)
+    saved = json.loads((tmp_path / BOARD_FILE).read_text(encoding="utf-8"))
+    assert saved["cards"][0]["originPool"] == {"count": 2, "total": 5, "weighted": 0.8421}
+    read = read_board(tmp_path).cards[0].origin_pool
+    assert read is not None
+    assert read == OriginPool(2, 5, 0.8421)
+    assert (read.share, OriginPool(2, 5).share) == (0.8421, 0.4)
+    with pytest.raises(ValueError, match="not a share"):
+        OriginPool(2, 5, 1.5)
+
+
 def test_a_card_without_a_pool_saves_none_and_a_board_from_before_it_reads(
     tmp_path: Path, service: BoardService
 ) -> None:

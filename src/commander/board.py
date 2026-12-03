@@ -136,14 +136,19 @@ class OriginPool:
 
     count: int
     total: int
+    # The recency-weighted share the idea was judged by (ADR 0071); None on boards written before it.
+    weighted: float | None = None
 
     def __post_init__(self) -> None:
         if not 0 <= self.count <= self.total or self.total < 1:
             raise ValueError(f"pool: {self.count} of {self.total} decks is not a share")
+        if self.weighted is not None and not 0.0 <= self.weighted <= 1.0:
+            raise ValueError(f"pool: weighted share {self.weighted} is not a share")
 
     @property
     def share(self) -> float:
-        return self.count / self.total
+        """The weighted share when the board has it, else the plain one."""
+        return self.count / self.total if self.weighted is None else self.weighted
 
 
 @dataclass(slots=True, frozen=True)
@@ -500,7 +505,9 @@ def _pool(card: Mapping[str, object], where: str) -> OriginPool | None:
         return None
     found = req_object(card, "originPool", where)
     return OriginPool(
-        req_int(found, "count", f"{where}.originPool"), req_int(found, "total", f"{where}.originPool")
+        req_int(found, "count", f"{where}.originPool"),
+        req_int(found, "total", f"{where}.originPool"),
+        opt_float(found, "weighted", f"{where}.originPool"),
     )
 
 
@@ -523,6 +530,13 @@ def count_json(change: CountChange) -> dict[str, object]:
     }
 
 
+def _pool_object(pool: OriginPool) -> dict[str, object]:
+    found: dict[str, object] = {"count": pool.count, "total": pool.total}
+    if pool.weighted is not None:
+        found["weighted"] = round(pool.weighted, 4)
+    return found
+
+
 def card_json(card: BoardCard) -> dict[str, object]:
     return {
         "id": card.id,
@@ -539,9 +553,7 @@ def card_json(card: BoardCard) -> dict[str, object]:
         "rejectedShare": card.rejected_share,
         "origin": card.origin.value if card.origin else None,
         "originTag": card.origin_tag,
-        "originPool": {"count": card.origin_pool.count, "total": card.origin_pool.total}
-        if card.origin_pool
-        else None,
+        "originPool": _pool_object(card.origin_pool) if card.origin_pool else None,
         "copies": card.copies,
         "reconsidered": card.reconsidered,
         "category": card.category,

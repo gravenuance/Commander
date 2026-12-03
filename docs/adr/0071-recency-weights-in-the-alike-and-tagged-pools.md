@@ -22,9 +22,14 @@ list from last week says more about what the commanders play now than one from t
 - **One judge for compiling and re-judging.** `pool_staples` (compiling) and `pool_staple_keys` (the re-judge
   of stored ideas) both take `now` and compute the share the same way, so an idea that was compiled is not
   turned down by the next sync for a different reason.
-- **Counts stay honest.** `peer_lists` and the stored `OriginPool` are the plain count of decks holding the
-  card. A card can now pass with under half the decks, so the reason says so only then: "in 4 of 9 recent
-  *X* decks, newer ones counting more". When the plain count is half or more the reason reads as before.
+- **Counts stay honest.** `peer_lists` and the stored `OriginPool` count and total are the plain count of
+  decks holding the card. A card can now pass with under half the decks, so the reason says so only then: "in
+  4 of 9 recent *X* decks, newer ones counting more". When the plain count is half or more the reason reads
+  as before.
+- **The pill shows the share the card was judged by.** `OriginPool` also stores the weighted share
+  (`weighted` in board.json), and the app's pill shows and sorts by it, so a card that passed at 84% does not
+  show 40% and sort below cards it outranks. A board written before this has no weighted share and shows
+  the plain one until the idea is proposed again.
 - **Not changed.** The commander's own staples, `cmdr meta` (its peer column and its "half the Archidekt decks"
   bar) and `missing_staples` for every other caller keep the plain share; the weighting enters `missing_staples`
   only as an optional list of deck weights.

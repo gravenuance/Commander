@@ -516,9 +516,9 @@ def test_an_adjacent_idea_stores_how_many_of_its_pools_decks_play_it(
     (tmp_path / "profile.toml").write_text(ALIKE, encoding="utf-8")
     pool = [peer(1, ["Arcane Signet"]), peer(2, ["Arcane Signet"]), peer(3, []), peer(4, [])]
     [idea] = adjacent_ideas(deck, pool, [("The Gitrog Monster",)], db, now=lambda: NOW)
-    assert idea.pool == OriginPool(2, 4)
+    assert idea.pool == OriginPool(2, 4, 0.5)
     compile_ideas(StoredDeck(tmp_path, deck), meta_data([], []), db, now=lambda: NOW, adjacent=pool)
-    assert pool_on_board(tmp_path, "Arcane Signet") == OriginPool(2, 4)
+    assert pool_on_board(tmp_path, "Arcane Signet") == OriginPool(2, 4, 0.5)
 
 
 def test_a_tagged_idea_stores_the_pool_of_the_tag_that_found_it(
@@ -527,9 +527,9 @@ def test_a_tagged_idea_stores_the_pool_of_the_tag_that_found_it(
     half = tag_pool("Tokens", ["Arcane Signet"], ["Arcane Signet"], [], [])
     most = tag_pool("Landfall", ["Arcane Signet"], ["Arcane Signet"], ["Arcane Signet"], [])
     [idea] = tagged_ideas(deck, [half, most], db, now=lambda: NOW)
-    assert (idea.tag, idea.pool) == ("Landfall", OriginPool(3, 4))
+    assert (idea.tag, idea.pool) == ("Landfall", OriginPool(3, 4, 0.75))
     compile_ideas(StoredDeck(tmp_path, deck), meta_data([], []), db, now=lambda: NOW, tagged=[half, most])
-    assert pool_on_board(tmp_path, "Arcane Signet") == OriginPool(3, 4)
+    assert pool_on_board(tmp_path, "Arcane Signet") == OriginPool(3, 4, 0.75)
 
 
 def aged_peer(deck_id: int, cards: list[str], days: int) -> PeerList:
@@ -557,7 +557,8 @@ def test_a_newer_minority_of_the_alike_decks_makes_an_idea_and_an_older_majority
     [signet] = added[Origin.ADJACENT]
     assert signet.name == "Arcane Signet"
     assert signet.reason == "in 2 of 5 recent Gitrog and Tevesh + Kodama decks, newer ones counting more"
-    assert pool_on_board(tmp_path, "Arcane Signet") == OriginPool(2, 5)
+    # The pill shows the weighted share the card passed by, not its plain 2 of 5 (stored to 4 places).
+    assert pool_on_board(tmp_path, "Arcane Signet") == OriginPool(2, 5, 0.8421)
 
 
 def test_a_newer_minority_of_a_tags_decks_makes_an_idea_and_an_older_majority_does_not(
@@ -573,7 +574,8 @@ def test_a_newer_minority_of_a_tags_decks_makes_an_idea_and_an_older_majority_do
 def test_a_pooled_idea_is_scored_by_its_recency_weighted_share(deck: Deck, db: CardDb) -> None:
     [signet] = adjacent_ideas(deck, recency_pool(), [("Gitrog",)], db, now=lambda: NOW)
     assert signet.score == pytest.approx(16 / 19)
-    assert signet.pool == OriginPool(2, 5)
+    assert signet.pool is not None
+    assert (signet.pool.count, signet.pool.total, signet.pool.share) == (2, 5, pytest.approx(16 / 19))
     [tagged] = tagged_ideas(deck, [TaggedDecks("Landfall", tuple(recency_pool()))], db, now=lambda: NOW)
     assert tagged.score == pytest.approx(16 / 19)
 
@@ -639,7 +641,7 @@ def test_a_sync_gives_an_idea_already_on_the_board_without_a_pool_its_pool(
     assert read_board(tmp_path).cards[0].origin_pool is None
     compile_ideas(StoredDeck(tmp_path, deck), meta_data([], []), db, now=lambda: NOW, adjacent=pool)
     [card] = read_board(tmp_path).cards
-    assert (card.reason, card.origin_pool) == ("in 2 of 4 recent decks", OriginPool(2, 4))
+    assert (card.reason, card.origin_pool) == ("in 2 of 4 recent decks", OriginPool(2, 4, 0.5))
 
 
 def same_weight_lists(card: str, playing: int, of: int = 10) -> list[Entry]:

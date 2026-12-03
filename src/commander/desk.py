@@ -2056,7 +2056,8 @@ def _fits(deck: Deck, fit: PreviewFit) -> list[str]:
 
 
 def _pool_json(card: BoardCard) -> Json | None:
-    """For an alike or tagged idea, how many of its pool's decks play it, the pool's size and the plain share;
+    """For an alike or tagged idea, how many of its pool's decks play it, the pool's size and the share it was
+    judged by (recency-weighted, ADR 0071; the plain share on boards written before that);
     None for any other card and for one the board holds no pool numbers for (the next sync adds them)."""
     if card.origin_pool is None:
         return None
