@@ -160,9 +160,11 @@ def test_signing_in_again_drops_the_shares_kept_for_the_last_account(
     computed: list[int] = []
     real = desk_module.weighted_shares
 
-    def counting(data: MetaData | None, *, now: Clock, grace: Mapping[str, float]) -> ShareTable:
+    def counting(
+        data: MetaData | None, *, now: Clock, grace: Mapping[str, float], isolate: int | None
+    ) -> ShareTable:
         computed.append(1)
-        return real(data, now=now, grace=grace)
+        return real(data, now=now, grace=grace, isolate=isolate)
 
     monkeypatch.setattr(desk_module, "weighted_shares", counting)
     desk = env.desk()

@@ -127,7 +127,7 @@ def deck_cut_rules(
     """
     peers = data.peers.data.decks if data is not None and data.peers.data else ()
     if shares is None:
-        shares = weighted_shares(data, now=now, grace=profile.grace_by_key())
+        shares = weighted_shares(data, now=now, grace=profile.grace_by_key(), isolate=profile.isolate)
     ignored = {name.strip().casefold() for name in profile.ignore_themes}
     leanings = find_leanings(main, peers, db, ignore=ignored)
     tag_ids = db.tag_ids([*profile.themes.tags, *(leaning.tag for leaning in leanings)])

@@ -826,7 +826,7 @@ def _merge_deck(
             met = board_service.clear_met_counts()
             if met:
                 phase.counts_cleared[deck.short_name] = [count_text(c) for c in met]
-            shares = deck_shares(current, data, now=services.now)
+            shares = deck_shares(current, data, now=services.now, warn=warnings.append)
             dropped = rejudge_ideas(
                 current,
                 data,

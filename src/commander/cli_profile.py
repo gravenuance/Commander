@@ -112,6 +112,7 @@ def profile_lines(profile: Profile) -> list[str]:
         ("ideas also from", "; ".join(" + ".join(group) for group in profile.adjacent)),
         ("search decks by tag", "on" if profile.tag_search else "off"),
         ("grace cards", ", ".join(f"{name} \u00d7{factor:g}" for name, factor in profile.grace.items())),
+        ("isolate lists holding", f"at least {profile.isolate} grace cards" if profile.isolate else ""),
     ]
     return [f"{label}: {value or '-'}" for label, value in rows]
 
@@ -129,6 +130,7 @@ def profile_json(
         "keep": {"cards": list(profile.keep_cards), "categories": list(profile.keep_categories)},
         "ideas": {"commanders": [list(group) for group in profile.adjacent], "tagSearch": profile.tag_search},
         "grace": dict(profile.grace),
+        "isolate": profile.isolate,
         "unknownTags": list(unknown_tags),
         "unknownGrace": list(unknown_grace),
     }

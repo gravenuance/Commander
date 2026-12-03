@@ -145,9 +145,15 @@ def save(
     *,
     tag_search: bool,
     grace: Sequence[tuple[str, object]] = (),
+    isolate: object = None,
 ) -> Json:
     return desk.save_settings(
-        DECK, adjacent, ignore, tag_search, [{"name": name, "factor": factor} for name, factor in grace]
+        DECK,
+        adjacent,
+        ignore,
+        tag_search,
+        [{"name": name, "factor": factor} for name, factor in grace],
+        isolate,
     )
 
 
@@ -1055,7 +1061,7 @@ def test_the_settings_dialog_has_a_labelled_tag_search_switch_saved_with_the_res
     assert "tagSearch: answer.tagSearch" in script
     assert '$("settings-tag-search").checked = s.tagSearch;' in script
     assert "settingsState.tagSearch = event.target.checked;" in script
-    assert 'api("save_settings", s.deck, s.adjacent, s.ignore, s.tagSearch, s.grace)' in script
+    assert 'api("save_settings", s.deck, s.adjacent, s.ignore, s.tagSearch, s.grace, s.isolate)' in script
 
 
 def profile_file(settings: DeskSettings) -> Path:
@@ -1077,6 +1083,41 @@ def test_the_settings_list_the_grace_cards_and_a_save_returns_the_new_ones(
     changed = save(desk, [], [], tag_search=False, grace=[("Mind Stone", 6)])
     assert changed["grace"] == [{"name": "Mind Stone", "factor": 6.0}]
     assert save(desk, [], [], tag_search=False)["grace"] == []
+
+
+def test_the_settings_carry_the_isolate_setting_and_a_save_writes_and_clears_it(
+    desk: Desk, settings: DeskSettings
+) -> None:
+    both = [("Arcane Signet", 4), ("Mind Stone", 2.5)]
+    assert desk.settings(DECK)["isolate"] is None
+    assert save(desk, [], [], tag_search=False, grace=both, isolate=2)["isolate"] == 2
+    assert desk.settings(DECK)["isolate"] == 2
+    assert "\n[isolate]\ngrace_cards = 2\n" in profile_file(settings).read_text(encoding="utf-8")
+    assert save(desk, [], [], tag_search=False, grace=both, isolate=1)["isolate"] == 1
+    assert save(desk, [], [], tag_search=False, grace=both)["isolate"] is None
+    assert "grace_cards" not in profile_file(settings).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("isolate", "message"),
+    [
+        pytest.param(3, "from 1 to 2", id="over-the-grace-cards"),
+        pytest.param(0, "from 1 to 2", id="zero"),
+        pytest.param(1.5, "isolate must be a whole number", id="fraction"),
+        pytest.param("2", "isolate must be a whole number", id="text"),
+        pytest.param(True, "isolate must be a whole number", id="flag"),
+    ],
+)
+def test_a_bad_isolate_is_the_panels_error_and_leaves_the_file_alone(
+    desk: Desk, settings: DeskSettings, isolate: object, message: str
+) -> None:
+    both = [("Arcane Signet", 4), ("Mind Stone", 2.5)]
+    save(desk, [], [], tag_search=False, grace=both)
+    before = profile_file(settings).read_bytes()
+    refused = save(desk, [], [], tag_search=True, grace=both, isolate=isolate)
+    assert message in str(refused["error"])
+    assert set(refused) == {"error"}
+    assert profile_file(settings).read_bytes() == before
 
 
 def test_a_grace_card_the_card_data_does_not_know_is_refused_and_the_file_stays(
@@ -1739,6 +1780,39 @@ def test_grace_cards_weight_the_decks_shares_and_the_view_counts_the_lists_holdi
             "meta": {"share": pytest.approx(310 / 355, abs=1e-4), "count": 5, "total": 6},
         }
     ]
+
+
+def test_the_view_says_whether_isolating_applied_or_fell_back_to_the_soft_weights(
+    desk: Desk, settings: DeskSettings, fake: FakeArchidekt
+) -> None:
+    fake.topdeck.events = [*magda_events(), *kinnan_events()]
+    fetch_meta(settings, fake)
+    profile = settings.workspace / "10000001-sample-deck" / "profile.toml"
+    # Five of the six lists run the Golem: enough to judge, so only they count.
+    profile.write_text('[grace]\n"Battered Golem" = 4\n\n[isolate]\ngrace_cards = 1\n', encoding="utf-8")
+    view = desk.deck(DECK)
+    assert view["grace"] == {
+        "cards": [{"name": "Battered Golem", "factor": 4.0}],
+        "holding": 5,
+        "lists": 5,
+        "isolation": {"minimum": 1, "matched": 5, "read": 6, "applied": True, "note": None},
+    }
+    # Only one list runs the Signet: too few, so every list counts again, and the view says so.
+    profile.write_text('[grace]\n"Arcane Signet" = 4\n\n[isolate]\ngrace_cards = 1\n', encoding="utf-8")
+    again = desk.deck(DECK)
+    assert again["grace"] == {
+        "cards": [{"name": "Arcane Signet", "factor": 4.0}],
+        "holding": 1,
+        "lists": 6,
+        "isolation": {
+            "minimum": 1,
+            "matched": 1,
+            "read": 6,
+            "applied": False,
+            "note": "isolating lists with 1+ grace cards matched only 1 of 6, under the 5 needed: "
+            "using the grace weights alone",
+        },
+    }
 
 
 def test_the_meta_breakdown_ignores_the_decks_grace_cards(

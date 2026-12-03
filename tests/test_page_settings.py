@@ -8,6 +8,7 @@ pytestmark = needs_node
 PRELUDE = """
 const answer = (over = {}) => ({
   adjacent: [], ignore: [], tagSearch: false, themes: [], leanings: [], maxAdjacent: 8, maxGrace: 10,
+  isolate: null,
   grace: [{ name: "Basalt Monolith", factor: 3 }, { name: "Rings of Brighthearth", factor: 2.5 }], ...over,
 });
 let refreshed = 0;
@@ -91,6 +92,7 @@ def test_adding_changing_and_removing_cards_save_as_one_payload_on_the_save_butt
             [],
             False,
             [{"name": "Rings of Brighthearth", "factor": 6}, {"name": "Sol Ring", "factor": 4}],
+            None,
         ]
     ]
     assert seen["after"] == {"name": "", "factor": "3"}
@@ -315,8 +317,69 @@ def test_saving_commits_a_typed_grace_card_even_without_pressing_add() -> None:
     await fire($("settings-save"), "click");
     return { saves: saves(), closed: !$("settings-dialog").open };
     """)
-    assert seen["saves"] == [["save_settings", 1, [], [], False, [{"name": "Protean Hulk", "factor": 10}]]]
+    assert seen["saves"] == [
+        ["save_settings", 1, [], [], False, [{"name": "Protean Hulk", "factor": 10}], None]
+    ]
     assert seen["closed"] is True
+
+
+def test_the_isolate_box_shows_the_profiles_setting_and_saves_with_the_rest() -> None:
+    seen = run("""
+    stub.save_settings = async () => answer();
+    await open({ isolate: 2 });
+    const shown = $("settings-isolate").value;
+    const label = $("settings-isolate").getAttribute("aria-label");
+    await type($("settings-isolate"), "1");
+    await fire($("settings-save"), "click");
+    await open({ isolate: 2 });
+    await type($("settings-isolate"), "");
+    await fire($("settings-save"), "click");
+    return { shown, label, saves: saves().map((c) => c[6]), closed: !$("settings-dialog").open };
+    """)
+    assert seen["shown"] == "2"
+    assert seen["label"] == "Grace cards a list must hold; empty counts every list"
+    assert seen["saves"] == [1, None]
+    assert seen["closed"] is True
+
+
+def test_a_deck_without_the_setting_leaves_the_isolate_box_empty() -> None:
+    assert run("await open(); return $('settings-isolate').value;") == ""
+
+
+def test_an_isolate_the_grace_cards_cannot_meet_is_refused_in_the_dialog() -> None:
+    seen = run("""
+    stub.save_settings = async () => answer();
+    await open();
+    const outcomes = [];
+    for (const bad of ["3", "0", "1.5", "-1"]) {
+      await type($("settings-isolate"), bad);
+      await fire($("settings-save"), "click");
+      outcomes.push([saves().length, $("settings-error").hidden, $("settings-error").textContent]);
+    }
+    // Without grace cards there is nothing to isolate on.
+    await open({ grace: [] });
+    await type($("settings-isolate"), "1");
+    await fire($("settings-save"), "click");
+    outcomes.push([saves().length, $("settings-error").textContent]);
+    return outcomes;
+    """)
+    assert seen == [
+        [0, False, "Isolate: enter a whole number from 1 to 2."],
+        [0, False, "Isolate: enter a whole number from 1 to 2."],
+        [0, False, "Isolate: enter a whole number from 1 to 2."],
+        [0, False, "Isolate: enter a whole number from 1 to 2."],
+        [0, "Isolate: add a grace card first."],
+    ]
+
+
+def test_changing_the_isolate_box_counts_as_an_unsaved_change() -> None:
+    seen = run("""
+    await open();
+    await type($("settings-isolate"), "2");
+    await fire($("settings-dialog"), "click");
+    return $("settings-dialog").open;
+    """)
+    assert seen is True
 
 
 def test_settings_dialog_closes_on_backdrop_click_only_when_untouched() -> None:

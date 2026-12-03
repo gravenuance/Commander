@@ -4,12 +4,12 @@
 
 const DEFAULT_GRACE = 3;
 const settingsState = {
-  deck: null, adjacent: [], tagSearch: false, grace: [], maxGrace: 10, ignore: [], themes: [], leanings: [], max: 8, pairWith: null,
-  initial: "",
+  deck: null, adjacent: [], tagSearch: false, grace: [], maxGrace: 10, isolate: null, ignore: [], themes: [], leanings: [], max: 8,
+  pairWith: null, initial: "",
 };
 
 const settingsSnapshot = () => JSON.stringify([
-  settingsState.adjacent, settingsState.tagSearch, settingsState.ignore, settingsState.grace,
+  settingsState.adjacent, settingsState.tagSearch, settingsState.ignore, settingsState.grace, settingsState.isolate,
 ]);
 
 function hasUnsavedSettings() {
@@ -25,13 +25,14 @@ async function openSettings() {
     const answer = await api("settings", deck);
     Object.assign(settingsState, {
       deck, adjacent: answer.adjacent, tagSearch: answer.tagSearch, grace: answer.grace, maxGrace: answer.maxGrace,
-      ignore: answer.ignore, themes: answer.themes, leanings: answer.leanings, max: answer.maxAdjacent, pairWith: null,
+      isolate: answer.isolate, ignore: answer.ignore, themes: answer.themes, leanings: answer.leanings, max: answer.maxAdjacent, pairWith: null,
     });
     settingsState.initial = settingsSnapshot();
     $("settings-adjacent-input").value = "";
     $("settings-ignore-input").value = "";
     $("settings-grace-name").value = "";
     $("settings-grace-factor").value = String(DEFAULT_GRACE);
+    $("settings-isolate").value = settingsState.isolate === null ? "" : String(settingsState.isolate);
     $("settings-deck").textContent = $("deck-short").textContent;
     $("settings-error").hidden = true;
     renderSettings();
@@ -181,8 +182,17 @@ async function saveSettings() {
     $("settings-grace").children[badIndex]?.querySelector("input")?.focus();
     return;
   }
+  // At least one, and no more than the grace cards there are; empty counts every list.
+  if (s.isolate !== null && !(Number.isInteger(s.isolate) && s.isolate >= 1 && s.isolate <= s.grace.length)) {
+    problem.textContent = s.grace.length
+      ? `Isolate: enter a whole number from 1 to ${s.grace.length}.`
+      : "Isolate: add a grace card first.";
+    problem.hidden = false;
+    $("settings-isolate").focus();
+    return;
+  }
   try {
-    await api("save_settings", s.deck, s.adjacent, s.ignore, s.tagSearch, s.grace);
+    await api("save_settings", s.deck, s.adjacent, s.ignore, s.tagSearch, s.grace, s.isolate);
     $("settings-dialog").close();
     showStatus("Settings saved to the deck's profile.toml");
     await refresh();
@@ -200,6 +210,9 @@ function setupSettings() {
   closeOnBackdrop($("settings-dialog"), () => !hasUnsavedSettings());
   $("settings-tag-search").addEventListener("change", (event) => { settingsState.tagSearch = event.target.checked; });
   $("settings-grace-add").addEventListener("click", addGrace);
+  $("settings-isolate").addEventListener("input", (event) => {
+    settingsState.isolate = event.target.value.trim() === "" ? null : Number(event.target.value);
+  });
   for (const id of ["settings-grace-name", "settings-grace-factor"]) {
     $(id).addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;

@@ -1387,6 +1387,40 @@ def test_a_sync_turns_down_a_compiled_idea_that_no_longer_passes_and_reports_it(
     )
 
 
+def test_a_sync_warns_when_too_few_lists_hold_the_grace_cards_to_isolate_on_them(
+    tmp_path: Path, raw_deck: Json, card_db_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, stored = populated(tmp_path, raw_deck, card_db_file)
+    profile = stored.folder / "profile.toml"
+    profile.write_text(
+        '[grace]\n"High-Speed Hoverbike" = 3\n\n[isolate]\ngrace_cards = 1\n', encoding="utf-8"
+    )
+
+    # Three of the ten lists run it: under the five that isolating needs.
+    outcome = sync_outcome(tmp_path, fake, monkeypatch, lists_with("High-Speed Hoverbike", 3))
+
+    assert [w for w in outcome.warnings if "isolating" in w] == [
+        (
+            f"{stored.deck.short_name}: isolating lists with 1+ grace cards matched only 3 of 10, "
+            "under the 5 needed: using the grace weights alone"
+        )
+    ]
+
+
+def test_a_sync_says_nothing_when_enough_lists_hold_the_grace_cards_to_isolate_on_them(
+    tmp_path: Path, raw_deck: Json, card_db_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, stored = populated(tmp_path, raw_deck, card_db_file)
+    profile = stored.folder / "profile.toml"
+    profile.write_text(
+        '[grace]\n"High-Speed Hoverbike" = 3\n\n[isolate]\ngrace_cards = 1\n', encoding="utf-8"
+    )
+
+    outcome = sync_outcome(tmp_path, fake, monkeypatch, lists_with("High-Speed Hoverbike", 5))
+
+    assert not [w for w in outcome.warnings if "isolating" in w]
+
+
 def test_a_sync_judges_an_alike_idea_only_when_every_commander_group_was_read(
     tmp_path: Path, raw_deck: Json, card_db_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
