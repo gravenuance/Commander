@@ -148,10 +148,11 @@ estimate: bracket 4+ (Ruthless), Commander Spellbook 2026-10-16
     4+   Ruthless   a fast two-card combo that wins: Kiki-Jiki, Mirror Breaker + Village Bell-Ringer
 ```
 
-The causes follow Spellbook's own rules, so they are exactly what lifted its tag. Spellbook's tags predate the
-official bracket update of 2026-12-14, so each cause also says the brackets the official rules allow it, which
-can differ from its tag: any two-card combo that wins needs bracket 4 (a `2-card?` one of your commander and
-one card too), as does a fast-mana game changer (Ancient Tomb, Mana Vault, the Moxen and the rest of the
+The causes follow Spellbook's own rules, so they are what lifted its tag, plus the few the official rules add
+(fast mana, slow combos of your commander and one card). Spellbook's tags predate the official bracket update
+of 2026-12-14, so each cause also says the brackets the official rules allow it, which can differ from its
+tag: any two-card combo that wins needs bracket 4 (a `2-card?` one of your commander and one card too) unless
+it is too slow for Spellbook to count at all (over 8 mana), as does a fast-mana game changer (Ancient Tomb, Mana Vault, the Moxen and the rest of the
 official list); more than three of those, more than six game changers or mass land denial need bracket 5; a
 single extra-turn card fits bracket 1. Those brackets are checked against the lower of the
 Archidekt bracket and the ceiling, highest first. Tutors are never a cause, since Spellbook doesn't count

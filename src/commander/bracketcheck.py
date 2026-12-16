@@ -3,7 +3,8 @@
 The causes follow Commander Spellbook's own `estimate_bracket` (backend/spellbook/models/variant.py, MIT),
 so each one names the cards or the combo that lifted Spellbook's tag. When Spellbook's tag and these rules
 disagree, Spellbook changed its rules, and the check says the causes may be incomplete. Each cause also has
-the lowest official bracket that allows it, which can be above its tag's (ADR 0072).
+the lowest official bracket that allows it, which can differ from its tag's; the official rules add causes
+Spellbook has none for, fast mana and slow commander-plus-one combos (ADR 0072).
 """
 
 import logging
@@ -112,8 +113,7 @@ _OFFICIAL_BRACKETS: dict[Reason, int] = {
 
 def estimate_brackets(estimate: BracketEstimate) -> str:
     """The official brackets the estimate allows, as Spellbook writes its tags ("4+", "3-4")."""
-    lowest = lowest_bracket(estimate)
-    return estimate.tag.brackets if lowest is None else _brackets(estimate.tag, lowest)
+    return _brackets(estimate.tag, lowest_bracket(estimate))
 
 
 def lowest_bracket(estimate: BracketEstimate) -> int | None:
@@ -291,8 +291,7 @@ def check_bracket(
             notes.append(f"the estimate ({brackets}) is above the Archidekt bracket ({set_bracket})")
         if ceiling is not None and floor > ceiling:
             notes.append(f"the estimate ({brackets}) is above the profile's bracket ceiling ({ceiling})")
-        fits = tag.maximum is not None and floor <= tag.maximum
-        if fits and set_bracket is not None and tag.maximum is not None and set_bracket > tag.maximum:
+        if set_bracket is not None and tag.maximum is not None and floor <= tag.maximum < set_bracket:
             notes.append(f"the deck is set to bracket {set_bracket}, but its cards alone fit {brackets}")
     if expected is not tag:
         log.warning("Spellbook's tag %s differs from its rules' %s", tag.label, expected.label)
@@ -301,18 +300,18 @@ def check_bracket(
             "causes may be incomplete"
         )
     target = min(limits) if limits else None
-    above = tuple(c for c in causes if target is not None and _lifts_above(c.bracket, target))
+    above = tuple(c for c in causes if target is not None and (c.bracket is None or c.bracket > target))
     return BracketCheck(tuple(notes), above)
 
 
 def cause_brackets(cause: Cause) -> str:
     """The official brackets that allow the cause, as Spellbook writes its tags ("4+", "3-4")."""
-    return cause.tag.brackets if cause.bracket is None else _brackets(cause.tag, cause.bracket)
+    return _brackets(cause.tag, cause.bracket)
 
 
-def _brackets(tag: BracketTag, lowest: int) -> str:
-    """The tag's brackets, or from lowest up when the official rules ask more than the tag."""
-    if lowest == tag.minimum:
+def _brackets(tag: BracketTag, lowest: int | None) -> str:
+    """The tag's brackets, or from lowest up when the official rules differ from the tag."""
+    if lowest is None or lowest == tag.minimum:
         return tag.brackets
     highest = UNLIMITED if tag.maximum is None or lowest > tag.maximum else tag.maximum
     if lowest == highest:
@@ -334,7 +333,3 @@ def check_json(check: BracketCheck) -> dict[str, object]:
             for cause in check.causes
         ],
     }
-
-
-def _lifts_above(lowest: int | None, bracket: int) -> bool:
-    return lowest is None or lowest > bracket

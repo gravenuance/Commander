@@ -40,7 +40,9 @@ def print_check(check: BracketCheck, out: TextIO) -> None:
     if check.causes:
         print("  because of:", file=out)
         for cause in check.causes:
-            brackets, cards = cause_brackets(cause), " + ".join(cause.cards)
+            # A banned card fits no bracket; its tag already says so.
+            brackets = "-" if cause.bracket is None else cause_brackets(cause)
+            cards = " + ".join(cause.cards)
             print(f"    {brackets:<4} {cause.tag.label:<10} {cause.reason.value}: {cards}", file=out)
 
 
