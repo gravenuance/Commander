@@ -130,6 +130,10 @@ Spellbook answers with a tag that fits a range of brackets:
 | Core | 2+ | An extra-turn card without an extra-turn result, or a two-card combo too fast for bracket 1 |
 | Exhibition | 1+ | None of the above |
 
+These ranges predate the official update of 2026-12-14, so where its rules ask more (see below), `bracket`, the
+app and the preview before a save show the official range instead: a Powerful deck with a two-card combo as
+4+, a Ruthless one with mass land denial as 5.
+
 The combo list comes from the same answer. A combo marked `2-card` needs only two cards from the deck,
 which can mean three named cards when one is your commander; `2-card?` is Spellbook's "arguably two cards".
 Game changers come from Scryfall's card data, and tutors, mass land denial and extra turns from the tags,

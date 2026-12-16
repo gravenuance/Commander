@@ -6,7 +6,7 @@
 - Brackets follow the official update of 2026-12-14 (ADR 0072): a two-card combo that wins or a fast-mana game
   changer needs bracket 4; more than three fast-mana or six game changers, or mass land denial, need bracket 5.
   `cmdr bracket`, the app's bracket check, `setBelowEstimate` and `minimumBracket` say so where Spellbook's
-  older tags say less, and each cause shows its official brackets. The bracket marks of `suggest`, `apply`
+  older tags say less, and the estimate and each cause show their official brackets. The bracket marks of `suggest`, `apply`
   and Review allow six game changers in bracket 4, mark fast mana and mark mass land denial as bracket 5.
 
 ## 1.12.0 - 2026-12-03

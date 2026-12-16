@@ -27,8 +27,10 @@ fast-mana ones, or mass land denial, by card or combo. Every other cause keeps i
 estimate's lowest bracket (`lowest_bracket`) is the highest of these and the tag's own.
 
 The check's notes, its causes (now ordered by that bracket, highest first), `setBelowEstimate` and
-`minimumBracket` go by it, as do the brackets the page and `cmdr bracket` print beside each cause. The marks
-`suggest` and `apply` put on an add follow the same limits.
+`minimumBracket` go by it, as do the brackets the page and `cmdr bracket` print beside each cause and the
+estimate's own brackets wherever they show (`cmdr bracket`, the app's Estimate chip, the preview before a
+save); the tag's name still shows beside them. The marks `suggest` and `apply` put on an add follow the same
+limits.
 
 The deck view of an unset deck (ADR 0051) and the bracket a combo piece lifts a deck to still go by
 Spellbook's tag: the first decides bracket-5-only behaviour that assumes bracket 5 means cEDH, and the second

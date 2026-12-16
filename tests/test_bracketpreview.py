@@ -11,13 +11,14 @@ import pytest
 from commander.apply import Resolution, resolve_plan
 from commander.archidekt import parse_deck
 from commander.bracket import estimate_cache, estimate_deck
+from commander.bracketcheck import check_bracket
 from commander.bracketpreview import BracketPreview, preview_bracket, preview_json
 from commander.carddb import CardDb
-from commander.deckcache import AnswerSource
+from commander.deckcache import Answer, AnswerSource
 from commander.models import Deck
 from commander.net import Fetcher
 from commander.plan import AddCard, Plan, RemoveCard
-from commander.spellbook import BracketTag, SpellbookClient
+from commander.spellbook import BracketEstimate, BracketTag, Combo, ComboFlag, SpellbookClient, TwoCard
 from conftest import FakeSpellbook, Json
 
 NOW = datetime(2026, 10, 17, 12, 0, tzinfo=UTC)
@@ -91,6 +92,20 @@ def test_the_estimate_after_is_checked_against_the_set_bracket_and_the_ceiling(
         "Ruthless",
         None,
     )
+
+
+def test_the_preview_shows_the_brackets_the_official_rules_allow() -> None:
+    # A Powerful two-card combo is 3+ by Spellbook's tag; bracket 3 allows none since 2026-12-14.
+    wins = frozenset({ComboFlag.RELEVANT})
+    combo = Combo("1-2", BracketTag.POWERFUL, ("A", "B"), ("Win the game",), TwoCard.YES, 3, wins)
+    before = BracketEstimate(BracketTag.POWERFUL, ())
+    after = BracketEstimate(BracketTag.POWERFUL, (combo,))
+    result = BracketPreview(
+        before, Answer(after, AnswerSource.FETCHED, NOW, None), check_bracket(3, None, after)
+    )
+    view = preview_json(result)
+    assert view is not None
+    assert (view["before"], view["after"], view["afterLabel"]) == ("3+", "4+", "Powerful")
 
 
 def test_the_estimate_cached_for_the_deck_is_the_before_and_stays_the_decks(

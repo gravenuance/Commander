@@ -6,7 +6,7 @@ from pathlib import Path
 
 from commander.apply import Resolution
 from commander.bracket import CACHE_FOLDER, FRESH_FOR, EstimateResult, estimate_cache
-from commander.bracketcheck import BracketCheck, check_bracket, check_json
+from commander.bracketcheck import BracketCheck, check_bracket, check_json, estimate_brackets
 from commander.deckcache import Answer, AnswerSource, Clock, DeckCache, cached_answer, request_key
 from commander.models import COMMANDER_CATEGORY
 from commander.net import Fetcher, NetworkError
@@ -93,8 +93,8 @@ def preview_json(preview: BracketPreview | None) -> dict[str, object] | None:
         return None
     after = preview.after.data
     return {
-        "before": preview.before.tag.brackets if preview.before else None,
-        "after": after.tag.brackets if after else None,
+        "before": estimate_brackets(preview.before) if preview.before else None,
+        "after": estimate_brackets(after) if after else None,
         "afterLabel": after.tag.label if after else None,
         "unavailable": preview.after.error if after is None else None,
         "check": check_json(preview.check),

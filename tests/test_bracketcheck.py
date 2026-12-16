@@ -5,7 +5,14 @@ import copy
 
 import pytest
 
-from commander.bracketcheck import Cause, Reason, check_bracket, estimate_causes, lowest_bracket
+from commander.bracketcheck import (
+    Cause,
+    Reason,
+    check_bracket,
+    estimate_brackets,
+    estimate_causes,
+    lowest_bracket,
+)
 from commander.spellbook import (
     BracketEstimate,
     BracketTag,
@@ -277,6 +284,23 @@ def test_no_fit_note_when_the_rules_need_more_than_the_tags_highest_bracket() ->
 )
 def test_lowest_bracket_follows_the_official_rules(built: BracketEstimate, expected: int | None) -> None:
     assert lowest_bracket(built) == expected
+
+
+@pytest.mark.parametrize(
+    ("built", "expected"),
+    [
+        # The tag's own brackets where the rules ask no more of it.
+        (estimate(BracketTag.EXHIBITION), "1+"),
+        (estimate(BracketTag.SPICY, (combo("x", 4, TwoCard.ARGUABLY),)), "3-4"),
+        (estimate(BracketTag.RUTHLESS, (combo("fast", 4, TwoCard.YES),)), "4+"),
+        # From the official lowest bracket up where they ask more.
+        (estimate(BracketTag.POWERFUL, (combo("medium", 3, TwoCard.YES),)), "4+"),
+        (estimate(BracketTag.RUTHLESS, cards=(card("Armageddon", CardFlag.MASS_LAND_DENIAL),)), "5"),
+        (estimate(BracketTag.BANNED, cards=(card("Mana Crypt", CardFlag.BANNED),)), "not legal"),
+    ],
+)
+def test_estimate_brackets_are_the_official_ones(built: BracketEstimate, expected: str) -> None:
+    assert estimate_brackets(built) == expected
 
 
 def test_a_ceiling_above_the_set_bracket_is_a_note_even_without_an_estimate() -> None:

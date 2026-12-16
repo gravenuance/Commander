@@ -58,7 +58,7 @@ from commander.bracket import (
     estimate_cache,
     estimate_deck,
 )
-from commander.bracketcheck import check_bracket, check_json
+from commander.bracketcheck import check_bracket, check_json, estimate_brackets
 from commander.bracketpreview import preview_json, spellbook_preview
 from commander.budget import resolved_budget
 from commander.buy import BuyEngine, BuyService
@@ -1482,7 +1482,9 @@ class Desk:
     def _bracket_answer(deck: Deck, ceiling: int | None, result: EstimateResult) -> Json:
         estimate = result.data
         return {
-            "estimate": {"tag": estimate.tag.label, "brackets": estimate.tag.brackets} if estimate else None,
+            "estimate": (
+                {"tag": estimate.tag.label, "brackets": estimate_brackets(estimate)} if estimate else None
+            ),
             "fetchedAt": result.fetched_at.isoformat() if result.fetched_at else None,
             # Not "error": the page takes that key for a failed call, and the ceiling is still checked.
             "unavailable": result.error,

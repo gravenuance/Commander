@@ -7,7 +7,7 @@ from typing import TextIO
 from commander.analysis import ANALYZED_ROLES, CURVE_TOP, DeckAnalysis, analyze
 from commander.bracket import CACHE_FOLDER as SPELLBOOK_CACHE_FOLDER
 from commander.bracket import BracketReport, EstimateResult, bracket_cards, estimate_cache, estimate_decks
-from commander.bracketcheck import check_json
+from commander.bracketcheck import check_json, estimate_brackets
 from commander.cli_output import ROLE_HEADINGS, TAG_ORDER, count_text, print_check, warn_answer, write_json
 from commander.clibase import (
     EXIT_FAILURE,
@@ -268,7 +268,7 @@ def _estimate_text(result: EstimateResult) -> str:
     day = result.fetched_at.date().isoformat()
     if tag.minimum is None:
         return f"not legal in Commander ({tag.label}), Commander Spellbook {day}"
-    return f"bracket {tag.brackets} ({tag.label}), Commander Spellbook {day}"
+    return f"bracket {estimate_brackets(result.data)} ({tag.label}), Commander Spellbook {day}"
 
 
 def _sorted_combos(combos: Sequence[Combo]) -> list[Combo]:
@@ -333,7 +333,7 @@ def _print_bracket_table(reports: Sequence[BracketReport], out: TextIO) -> None:
     )
     for r in reports:
         estimate = r.result.data
-        tag = f"{estimate.tag.brackets} {estimate.tag.label}" if estimate is not None else "-"
+        tag = f"{estimate_brackets(estimate)} {estimate.tag.label}" if estimate is not None else "-"
         two_card = sum(1 for c in estimate.combos if c.two_card is TwoCard.YES) if estimate else None
         combos = len(estimate.combos) if estimate else None
         bracket = r.deck.bracket if r.deck.bracket is not None else "-"
@@ -369,7 +369,7 @@ def _bracket_json(report: BracketReport) -> dict[str, object]:
             "error": result.error,
             "tag": estimate.tag.label if estimate else None,
             "minimumBracket": report.lowest_bracket,
-            "brackets": estimate.tag.brackets if estimate else None,
+            "brackets": estimate_brackets(estimate) if estimate else None,
         },
         "setBelowEstimate": report.set_below_estimate,
         "ceiling": report.ceiling,

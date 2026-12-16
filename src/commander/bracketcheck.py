@@ -106,6 +106,12 @@ _OFFICIAL_BRACKETS: dict[Reason, int] = {
 }
 
 
+def estimate_brackets(estimate: BracketEstimate) -> str:
+    """The official brackets the estimate allows, as Spellbook writes its tags ("4+", "3-4")."""
+    lowest = lowest_bracket(estimate)
+    return estimate.tag.brackets if lowest is None else _brackets(estimate.tag, lowest)
+
+
 def lowest_bracket(estimate: BracketEstimate) -> int | None:
     """The lowest official bracket the estimate allows, never below its tag's; None for a Banned one."""
     return _floor(estimate.tag, estimate_causes(estimate))

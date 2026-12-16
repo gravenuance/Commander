@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TextIO
 
 from commander.apply import Resolution, SaveResult
-from commander.bracketcheck import BracketCheck, cause_brackets
+from commander.bracketcheck import BracketCheck, cause_brackets, estimate_brackets
 from commander.bracketpreview import BracketPreview
 from commander.carddb import Role
 from commander.changetext import change_text
@@ -51,12 +51,10 @@ def print_bracket_preview(preview: BracketPreview | None, out: TextIO) -> None:
     if after is None:
         print(f"  bracket after these changes: unknown ({preview.after.error})", file=out)
         return
-    was = (
-        f", was {preview.before.tag.brackets}"
-        if preview.before and preview.before.tag is not after.tag
-        else ""
-    )
-    print(f"  bracket after these changes: {after.tag.brackets} ({after.tag.label}){was}", file=out)
+    brackets = estimate_brackets(after)
+    before = estimate_brackets(preview.before) if preview.before else brackets
+    was = f", was {before}" if before != brackets else ""
+    print(f"  bracket after these changes: {brackets} ({after.tag.label}){was}", file=out)
     print_check(preview.check, out)
 
 
