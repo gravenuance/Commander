@@ -58,15 +58,16 @@ def test_the_fixture_deck_is_ruthless_for_a_fast_two_card_combo() -> None:
     parsed = parse_estimate(copy.deepcopy(load_fixture("spellbook_estimate.json")))
     causes = estimate_causes(parsed)
     # 1486-1651-7298: speed 5, relevant, definitely two cards. 4477-6556-7182: only arguably two cards.
-    # 1486-3459-7223--67 is no two-card combo and lifts nothing. Ancient Tomb is fast mana, so bracket 4.
+    # 1486-3459-7223--67 is no two-card combo and lifts nothing. Ancient Tomb is fast mana, so bracket 4,
+    # and so is the arguable two-card combo, which wins.
     assert [(c.tag, c.reason, c.combo.id if c.combo else None) for c in causes] == [
         (BracketTag.RUTHLESS, Reason.FAST_TWO_CARD, "1486-1651-7298"),
-        (BracketTag.POWERFUL, Reason.FAST_MANA, None),
         (BracketTag.SPICY, Reason.FAST_NEARLY_TWO_CARD, "4477-6556-7182"),
+        (BracketTag.POWERFUL, Reason.FAST_MANA, None),
         (BracketTag.POWERFUL, Reason.GAME_CHANGER, None),
     ]
-    assert [c.bracket for c in causes] == [4, 4, 3, 3]
-    assert causes[1].cards == causes[3].cards == ("Ancient Tomb",)
+    assert [c.bracket for c in causes] == [4, 4, 4, 3]
+    assert causes[2].cards == causes[3].cards == ("Ancient Tomb",)
 
 
 def test_game_changers_up_to_three_fit_bracket_three_up_to_six_bracket_four() -> None:
@@ -129,6 +130,10 @@ def test_extra_turns_land_denial_and_banned_cards() -> None:
     assert brackets(estimate_causes(estimate(BracketTag.RUTHLESS, cards=two_turns))) == [
         (Reason.EXTRA_TURN_CARDS, 4)
     ]
+    assert brackets(estimate_causes(estimate(BracketTag.CORE, cards=one_turn))) == [
+        (Reason.EXTRA_TURN_CARD, 1)
+    ]
+    assert check_bracket(1, None, estimate(BracketTag.CORE, cards=one_turn)).notes == ()
     cards = (card("Armageddon", CardFlag.MASS_LAND_DENIAL), card("Mana Crypt", CardFlag.BANNED))
     causes = estimate_causes(estimate(BracketTag.BANNED, cards=cards))
     assert summary(causes) == [
@@ -148,8 +153,13 @@ def test_extra_turns_land_denial_and_banned_cards() -> None:
         (combo("x", 3, TwoCard.YES), (BracketTag.POWERFUL, Reason.TWO_CARD, 4)),
         (combo("x", 2, TwoCard.YES), (BracketTag.CORE, Reason.SLOW_TWO_CARD, 4)),
         (combo("x", 1, TwoCard.YES), None),
-        # Arguably two cards, or definitely two cards that only maybe win: Spellbook's own brackets.
-        (combo("x", 4, TwoCard.ARGUABLY), (BracketTag.SPICY, Reason.FAST_NEARLY_TWO_CARD, 3)),
+        # Arguably two cards (the commander and one card) that win count as two cards, however fast,
+        # down to Spellbook's slow-combo cutoff.
+        (combo("x", 4, TwoCard.ARGUABLY), (BracketTag.SPICY, Reason.FAST_NEARLY_TWO_CARD, 4)),
+        (combo("x", 3, TwoCard.ARGUABLY), (BracketTag.ODDBALL, Reason.NEARLY_TWO_CARD, 4)),
+        (combo("x", 2, TwoCard.ARGUABLY), (BracketTag.EXHIBITION, Reason.WINNING_NEARLY_TWO_CARD, 4)),
+        (combo("x", 1, TwoCard.ARGUABLY), None),
+        # Two cards that only maybe win: Spellbook's own brackets.
         (combo("x", 4, TwoCard.YES, MAYBE_WINS), (BracketTag.SPICY, Reason.FAST_NEARLY_TWO_CARD, 3)),
         (combo("x", 3, TwoCard.ARGUABLY, MAYBE_WINS), (BracketTag.ODDBALL, Reason.NEARLY_TWO_CARD, 2)),
         (combo("x", 2, TwoCard.ARGUABLY, MAYBE_WINS), None),
@@ -191,6 +201,16 @@ def test_a_combo_meeting_several_rules_is_named_once_under_the_highest() -> None
     assert [(c.tag, c.reason) for c in estimate_causes(estimate(BracketTag.RUTHLESS, (locking,)))] == [
         (BracketTag.RUTHLESS, Reason.FAST_TWO_CARD)
     ]
+
+
+def test_a_two_card_combo_named_under_another_rule_still_needs_bracket_four() -> None:
+    # Spellbook names it a lock first, but bracket 3 bars it as a two-card combo that wins.
+    locking = combo("x", 3, TwoCard.YES, WINS | {ComboFlag.LOCK})
+    causes = estimate_causes(estimate(BracketTag.SPICY, (locking,)))
+    assert [(c.tag, c.reason, c.bracket) for c in causes] == [(BracketTag.SPICY, Reason.LOCK_COMBO, 4)]
+    # A lock that only maybe wins keeps the lock's own bracket.
+    maybe = combo("y", 3, TwoCard.YES, MAYBE_WINS | {ComboFlag.LOCK})
+    assert [c.bracket for c in estimate_causes(estimate(BracketTag.SPICY, (maybe,)))] == [3]
 
 
 MIXED = estimate(
@@ -252,10 +272,15 @@ def test_the_ceiling_is_checked_too_and_the_lower_limit_picks_the_causes() -> No
 
 
 def test_a_deck_set_above_what_its_cards_fit_gets_a_note_and_no_causes() -> None:
-    spicy = estimate(BracketTag.SPICY, (combo("x", 4, TwoCard.ARGUABLY),))
+    spicy = estimate(BracketTag.SPICY, (combo("x", 4, TwoCard.YES, MAYBE_WINS),))
     check = check_bracket(5, None, spicy)
     assert check.notes == ("the deck is set to bracket 5, but its cards alone fit 3-4",)
     assert check.causes == ()
+    # The commander and one card that win need bracket 4, the top of Spicy.
+    commander_combo = estimate(BracketTag.SPICY, (combo("x", 4, TwoCard.ARGUABLY),))
+    assert check_bracket(5, None, commander_combo).notes == (
+        "the deck is set to bracket 5, but its cards alone fit 4",
+    )
     # Ruthless fits 4 and up, so a bracket 5 deck fits it.
     assert check_bracket(5, None, MIXED).notes == ()
 
@@ -279,6 +304,10 @@ def test_no_fit_note_when_the_rules_need_more_than_the_tags_highest_bracket() ->
         (estimate(BracketTag.RUTHLESS, cards=(card("Armageddon", CardFlag.MASS_LAND_DENIAL),)), 5),
         # A tag the rules don't explain still holds as the least.
         (estimate(BracketTag.RUTHLESS, (combo("medium", 3, TwoCard.ARGUABLY, MAYBE_WINS),)), 4),
+        (estimate(BracketTag.CORE), 2),
+        # One extra-turn card fits bracket 1 since 2026-12-14, below Spellbook's Core.
+        (estimate(BracketTag.CORE, cards=(card("Time Warp", CardFlag.EXTRA_TURN),)), 1),
+        (estimate(BracketTag.POWERFUL, (combo("slow", 2, TwoCard.ARGUABLY),)), 4),
         (estimate(BracketTag.BANNED, cards=(card("Mana Crypt", CardFlag.BANNED),)), None),
     ],
 )
@@ -291,10 +320,14 @@ def test_lowest_bracket_follows_the_official_rules(built: BracketEstimate, expec
     [
         # The tag's own brackets where the rules ask no more of it.
         (estimate(BracketTag.EXHIBITION), "1+"),
-        (estimate(BracketTag.SPICY, (combo("x", 4, TwoCard.ARGUABLY),)), "3-4"),
+        (estimate(BracketTag.SPICY, (combo("x", 4, TwoCard.YES, MAYBE_WINS),)), "3-4"),
         (estimate(BracketTag.RUTHLESS, (combo("fast", 4, TwoCard.YES),)), "4+"),
-        # From the official lowest bracket up where they ask more.
+        # From the official lowest bracket up where they ask more, to the tag's top where it has one.
         (estimate(BracketTag.POWERFUL, (combo("medium", 3, TwoCard.YES),)), "4+"),
+        (estimate(BracketTag.SPICY, (combo("x", 4, TwoCard.ARGUABLY),)), "4"),
+        (estimate(BracketTag.ODDBALL, (combo("slow", 2, TwoCard.YES),)), "4+"),
+        # From below the tag where they ask less.
+        (estimate(BracketTag.CORE, cards=(card("Time Warp", CardFlag.EXTRA_TURN),)), "1+"),
         (estimate(BracketTag.RUTHLESS, cards=(card("Armageddon", CardFlag.MASS_LAND_DENIAL),)), "5"),
         (estimate(BracketTag.BANNED, cards=(card("Mana Crypt", CardFlag.BANNED),)), "not legal"),
     ],

@@ -76,6 +76,7 @@ class Reason(Enum):
     TWO_CARD = "a two-card combo that wins"
     NEARLY_TWO_CARD = "a combo of about two cards"
     SLOW_TWO_CARD = "a slow two-card combo that wins"
+    WINNING_NEARLY_TWO_CARD = "a combo of about two cards that wins"
 
 
 @dataclass(slots=True, frozen=True)
@@ -90,19 +91,22 @@ class Cause:
     @property
     def bracket(self) -> int | None:
         """The lowest official bracket that allows the cause; None for a card not legal in Commander."""
-        return _OFFICIAL_BRACKETS.get(self.reason, self.tag.minimum)
+        lowest = _OFFICIAL_BRACKETS.get(self.reason, self.tag.minimum)
+        if lowest is not None and self.combo is not None and _two_card_win(self.combo):
+            return max(lowest, HIGH_POWER)
+        return lowest
 
 
-# Where the official rules of 2026-12-14 ask more than Spellbook's tag: bracket 4 bars mass land denial,
-# bracket 3 any two-card combo and any fast mana. The other causes keep the lowest bracket of their tag.
+# Where the official rules of 2026-12-14 differ from Spellbook's tag: bracket 4 bars mass land denial,
+# bracket 3 any fast mana, bracket 1 allows one extra-turn card. Bracket 3 also bars every two-card combo
+# that wins, whichever rule names it (Cause.bracket). The other causes keep the lowest bracket of their tag.
 _OFFICIAL_BRACKETS: dict[Reason, int] = {
     Reason.MANY_GAME_CHANGERS: UNLIMITED,
     Reason.MUCH_FAST_MANA: UNLIMITED,
     Reason.MASS_LAND_DENIAL: UNLIMITED,
     Reason.LAND_DENIAL_COMBO: UNLIMITED,
     Reason.FAST_MANA: HIGH_POWER,
-    Reason.TWO_CARD: HIGH_POWER,
-    Reason.SLOW_TWO_CARD: HIGH_POWER,
+    Reason.EXTRA_TURN_CARD: 1,
 }
 
 
@@ -113,7 +117,8 @@ def estimate_brackets(estimate: BracketEstimate) -> str:
 
 
 def lowest_bracket(estimate: BracketEstimate) -> int | None:
-    """The lowest official bracket the estimate allows, never below its tag's; None for a Banned one."""
+    """The lowest official bracket the estimate allows; None for a Banned one. Below its tag's only when the
+    causes explain the tag."""
     return _floor(estimate.tag, estimate_causes(estimate))
 
 
@@ -127,6 +132,12 @@ def _wins(combo: Combo) -> bool:
 
 def _maybe_wins(combo: Combo) -> bool:
     return ComboFlag.BORDERLINE_RELEVANT in combo.flags
+
+
+# The user's reading (2026-12-17): a combo of the commander and one card counts as two cards; one that only
+# sometimes wins does not. Spellbook's slow-combo cutoff still applies.
+def _two_card_win(combo: Combo) -> bool:
+    return combo.speed >= SLOW and _wins(combo) and _arguably_two(combo)
 
 
 # Highest tag first, so a combo is reported once, under the first rule it meets.
@@ -165,6 +176,8 @@ _COMBO_RULES: tuple[tuple[BracketTag, Reason, Callable[[Combo], bool]], ...] = (
         Reason.SLOW_TWO_CARD,
         lambda c: c.speed >= SLOW and _wins(c) and c.two_card is TwoCard.YES,
     ),
+    # Below Spellbook's rules: its tag ignores these, the official rules don't (Cause.bracket).
+    (BracketTag.EXHIBITION, Reason.WINNING_NEARLY_TWO_CARD, _two_card_win),
 )
 
 # Banned first, then Spellbook's order from Ruthless down.
@@ -188,10 +201,16 @@ def _rank(cause: Cause) -> tuple[bool, int, int]:
     return (bracket is not None, -(bracket or 0), _SEVERITY[cause.tag])
 
 
+def _expected(causes: Sequence[Cause]) -> BracketTag:
+    return min((c.tag for c in causes), key=_SEVERITY.__getitem__, default=BracketTag.EXHIBITION)
+
+
 def _floor(tag: BracketTag, causes: Sequence[Cause]) -> int | None:
     if tag.minimum is None:
         return None
-    return max((tag.minimum, *(c.bracket or 0 for c in causes)))
+    # Below the tag only when these rules explain it; otherwise something unseen lifted it.
+    base = 1 if _expected(causes) is tag else tag.minimum
+    return max((base, *(c.bracket or 0 for c in causes)))
 
 
 def _card_causes(cards: Sequence[FlaggedCard]) -> list[Cause]:
@@ -261,7 +280,7 @@ def check_bracket(
         return BracketCheck(tuple(notes), ())
     tag = estimate.tag
     causes = estimate_causes(estimate)
-    expected = min((c.tag for c in causes), key=_SEVERITY.__getitem__, default=BracketTag.EXHIBITION)
+    expected = _expected(causes)
     limits = [b for b in (set_bracket, ceiling) if b is not None]
     floor = _floor(tag, causes)
     if floor is None:
@@ -295,7 +314,10 @@ def _brackets(tag: BracketTag, lowest: int) -> str:
     """The tag's brackets, or from lowest up when the official rules ask more than the tag."""
     if lowest == tag.minimum:
         return tag.brackets
-    return str(lowest) if lowest == UNLIMITED else f"{lowest}+"
+    highest = UNLIMITED if tag.maximum is None or lowest > tag.maximum else tag.maximum
+    if lowest == highest:
+        return str(lowest)
+    return f"{lowest}+" if highest == UNLIMITED else f"{lowest}-{highest}"
 
 
 def check_json(check: BracketCheck) -> dict[str, object]:

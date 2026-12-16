@@ -766,11 +766,11 @@ def test_bracket_names_what_lifts_the_estimate_above_the_set_bracket(
             "    4+   Ruthless   a fast two-card combo that wins: "
             "Magda, Brazen Outlaw + Clock of Omens + Firdoch Core"
         ),
-        "    4+   Powerful   a fast-mana game changer: Ancient Tomb",
         (
-            "    3-4  Spicy      a fast combo of about two cards: "
+            "    4    Spicy      a fast combo of about two cards: "
             "Ashling, the Limitless + Greenwarden of Murasa + Temur Battlecrier"
         ),
+        "    4+   Powerful   a fast-mana game changer: Ancient Tomb",
         "    3+   Powerful   a game changer: Ancient Tomb",
     ]
 

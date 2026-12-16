@@ -130,9 +130,9 @@ Spellbook answers with a tag that fits a range of brackets:
 | Core | 2+ | An extra-turn card without an extra-turn result, or a two-card combo too fast for bracket 1 |
 | Exhibition | 1+ | None of the above |
 
-These ranges predate the official update of 2026-12-14, so where its rules ask more (see below), `bracket`, the
+These ranges predate the official update of 2026-12-14, so where its rules differ (see below), `bracket`, the
 app and the preview before a save show the official range instead: a Powerful deck with a two-card combo as
-4+, a Ruthless one with mass land denial as 5.
+4+, a Ruthless one with mass land denial as 5, a Core one whose only cause is one extra-turn card as 1+.
 
 The combo list comes from the same answer. A combo marked `2-card` needs only two cards from the deck,
 which can mean three named cards when one is your commander; `2-card?` is Spellbook's "arguably two cards".
@@ -150,9 +150,10 @@ estimate: bracket 4+ (Ruthless), Commander Spellbook 2026-10-16
 
 The causes follow Spellbook's own rules, so they are exactly what lifted its tag. Spellbook's tags predate the
 official bracket update of 2026-12-14, so each cause also says the brackets the official rules allow it, which
-can ask more than its tag: any two-card combo that wins needs bracket 4, as does a fast-mana game changer
-(Ancient Tomb, Mana Vault, the Moxen and the rest of the official list); more than three of those, more than
-six game changers or mass land denial need bracket 5. Those brackets are checked against the lower of the
+can differ from its tag: any two-card combo that wins needs bracket 4 (a `2-card?` one of your commander and
+one card too), as does a fast-mana game changer (Ancient Tomb, Mana Vault, the Moxen and the rest of the
+official list); more than three of those, more than six game changers or mass land denial need bracket 5; a
+single extra-turn card fits bracket 1. Those brackets are checked against the lower of the
 Archidekt bracket and the ceiling, highest first. Tutors are never a cause, since Spellbook doesn't count
 them and the official rules no longer limit them. A ceiling
 that differs from the Archidekt bracket, or a deck set above everything its cards fit (bracket 5 with a Spicy
