@@ -1467,13 +1467,15 @@ def test_the_bracket_check_names_what_lifts_the_estimate_above_the_ceiling(
         "the estimate (4+) is above the profile's bracket ceiling (2)",
     ]
     causes = items(answer, "causes")
+    # Highest official bracket first: Ancient Tomb is fast mana, which bracket 3 bars.
     assert [(c["tag"], c["brackets"], c["reason"]) for c in causes] == [
         ("Ruthless", "4+", "a fast two-card combo that wins"),
+        ("Powerful", "4+", "a fast-mana game changer"),
         ("Spicy", "3-4", "a fast combo of about two cards"),
         ("Powerful", "3+", "a game changer"),
     ]
     assert causes[0]["comboUrl"] == "https://commanderspellbook.com/combo/1486-1651-7298/"
-    assert causes[2]["cards"] == ["Ancient Tomb"]
+    assert causes[1]["cards"] == causes[3]["cards"] == ["Ancient Tomb"]
     desk.bracket(DECK)
     assert len(fake.spellbook.bodies) == 1
 

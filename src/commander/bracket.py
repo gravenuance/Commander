@@ -7,7 +7,7 @@ from pathlib import Path
 
 from commander.analysis import game_changers, not_legal, tagged
 from commander.background import run_all
-from commander.bracketcheck import BracketCheck, check_bracket
+from commander.bracketcheck import BracketCheck, check_bracket, lowest_bracket
 from commander.carddb import ResolvedCard, Role
 from commander.deckcache import (
     NOT_FETCHED,
@@ -68,12 +68,19 @@ class BracketReport:
         return check_bracket(self.deck.bracket, self.ceiling, self.result.data)
 
     @property
+    def lowest_bracket(self) -> int | None:
+        """The lowest bracket the estimate allows by the official rules; None with no estimate or a Banned
+        one."""
+        estimate = self.result.data
+        return lowest_bracket(estimate) if estimate is not None else None
+
+    @property
     def set_below_estimate(self) -> bool:
         """The bracket set on Archidekt is lower than the lowest one the estimate allows."""
-        estimate = self.result.data
-        if estimate is None or estimate.tag.minimum is None or self.deck.bracket is None:
+        lowest = self.lowest_bracket
+        if lowest is None or self.deck.bracket is None:
             return False
-        return self.deck.bracket < estimate.tag.minimum
+        return self.deck.bracket < lowest
 
 
 def bracket_cards(resolved: Sequence[ResolvedCard], available_roles: frozenset[Role]) -> BracketCards:

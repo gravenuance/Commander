@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TextIO
 
 from commander.apply import Resolution, SaveResult
-from commander.bracketcheck import BracketCheck
+from commander.bracketcheck import BracketCheck, cause_brackets
 from commander.bracketpreview import BracketPreview
 from commander.carddb import Role
 from commander.changetext import change_text
@@ -40,7 +40,8 @@ def print_check(check: BracketCheck, out: TextIO) -> None:
     if check.causes:
         print("  because of:", file=out)
         for cause in check.causes:
-            print(f"    {cause.tag.label:<10} {cause.reason.value}: {' + '.join(cause.cards)}", file=out)
+            brackets, cards = cause_brackets(cause), " + ".join(cause.cards)
+            print(f"    {brackets:<4} {cause.tag.label:<10} {cause.reason.value}: {cards}", file=out)
 
 
 def print_bracket_preview(preview: BracketPreview | None, out: TextIO) -> None:

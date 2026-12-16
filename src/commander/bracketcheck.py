@@ -2,7 +2,8 @@
 
 The causes follow Commander Spellbook's own `estimate_bracket` (backend/spellbook/models/variant.py, MIT),
 so each one names the cards or the combo that lifted Spellbook's tag. When Spellbook's tag and these rules
-disagree, Spellbook changed its rules, and the check says the causes may be incomplete.
+disagree, Spellbook changed its rules, and the check says the causes may be incomplete. Each cause also has
+the lowest official bracket that allows it, which can be above its tag's (ADR 0072).
 """
 
 import logging
@@ -16,6 +17,9 @@ log = logging.getLogger(__name__)
 
 MAX_GAME_CHANGERS = 3
 MIN_EXTRA_TURN_CARDS = 2
+# The official brackets 4 (High-Power) and 5 (Unlimited, no restrictions).
+HIGH_POWER = 4
+UNLIMITED = 5
 # The official bracket 4 limits (Commander Brackets update of 2026-12-14), which Spellbook's tags predate:
 # up to six game changers, at most three of them fast mana; bracket 3 allows no fast mana.
 MAX_HIGH_POWER_GAME_CHANGERS = 6
@@ -53,8 +57,11 @@ SLOW = 2
 
 class Reason(Enum):
     BANNED = "not legal in Commander"
+    MANY_GAME_CHANGERS = f"more than {MAX_HIGH_POWER_GAME_CHANGERS} game changers"
     GAME_CHANGERS = f"more than {MAX_GAME_CHANGERS} game changers"
     GAME_CHANGER = "a game changer"
+    MUCH_FAST_MANA = f"more than {MAX_HIGH_POWER_FAST_MANA} fast-mana game changers"
+    FAST_MANA = "a fast-mana game changer"
     EXTRA_TURN_CARDS = f"{MIN_EXTRA_TURN_CARDS} or more extra-turn cards"
     EXTRA_TURN_CARD = "an extra-turn card"
     MASS_LAND_DENIAL = "mass land denial"
@@ -73,12 +80,35 @@ class Reason(Enum):
 
 @dataclass(slots=True, frozen=True)
 class Cause:
-    """Something in the deck that lifts Spellbook's tag to at least tag."""
+    """Something in the deck that lifts Spellbook's tag to at least tag, and the deck to at least bracket."""
 
     tag: BracketTag
     reason: Reason
     cards: tuple[str, ...]
     combo: Combo | None = None
+
+    @property
+    def bracket(self) -> int | None:
+        """The lowest official bracket that allows the cause; None for a card not legal in Commander."""
+        return _OFFICIAL_BRACKETS.get(self.reason, self.tag.minimum)
+
+
+# Where the official rules of 2026-12-14 ask more than Spellbook's tag: bracket 4 bars mass land denial,
+# bracket 3 any two-card combo and any fast mana. The other causes keep the lowest bracket of their tag.
+_OFFICIAL_BRACKETS: dict[Reason, int] = {
+    Reason.MANY_GAME_CHANGERS: UNLIMITED,
+    Reason.MUCH_FAST_MANA: UNLIMITED,
+    Reason.MASS_LAND_DENIAL: UNLIMITED,
+    Reason.LAND_DENIAL_COMBO: UNLIMITED,
+    Reason.FAST_MANA: HIGH_POWER,
+    Reason.TWO_CARD: HIGH_POWER,
+    Reason.SLOW_TWO_CARD: HIGH_POWER,
+}
+
+
+def lowest_bracket(estimate: BracketEstimate) -> int | None:
+    """The lowest official bracket the estimate allows, never below its tag's; None for a Banned one."""
+    return _floor(estimate.tag, estimate_causes(estimate))
 
 
 def _arguably_two(combo: Combo) -> bool:
@@ -136,14 +166,26 @@ _SEVERITY = {tag: -1 if tag is BracketTag.BANNED else index for index, tag in en
 
 
 def estimate_causes(estimate: BracketEstimate) -> tuple[Cause, ...]:
-    """Everything that lifts the deck above Exhibition, the highest tag first."""
+    """Everything that lifts the deck above Exhibition: banned cards first, then the highest bracket, then
+    the highest tag."""
     causes = [*_card_causes(estimate.cards)]
     for combo in estimate.combos:
         for tag, reason, applies in _COMBO_RULES:
             if applies(combo):
                 causes.append(Cause(tag, reason, combo.cards, combo))
                 break
-    return tuple(sorted(causes, key=lambda cause: _SEVERITY[cause.tag]))
+    return tuple(sorted(causes, key=_rank))
+
+
+def _rank(cause: Cause) -> tuple[bool, int, int]:
+    bracket = cause.bracket
+    return (bracket is not None, -(bracket or 0), _SEVERITY[cause.tag])
+
+
+def _floor(tag: BracketTag, causes: Sequence[Cause]) -> int | None:
+    if tag.minimum is None:
+        return None
+    return max((tag.minimum, *(c.bracket or 0 for c in causes)))
 
 
 def _card_causes(cards: Sequence[FlaggedCard]) -> list[Cause]:
@@ -156,11 +198,7 @@ def _card_causes(cards: Sequence[FlaggedCard]) -> list[Cause]:
     causes: list[Cause] = []
     if banned := named(CardFlag.BANNED):
         causes.append(Cause(BracketTag.BANNED, Reason.BANNED, banned))
-    if game_changers := named(CardFlag.GAME_CHANGER):
-        if count(CardFlag.GAME_CHANGER) > MAX_GAME_CHANGERS:
-            causes.append(Cause(BracketTag.RUTHLESS, Reason.GAME_CHANGERS, game_changers))
-        else:
-            causes.append(Cause(BracketTag.POWERFUL, Reason.GAME_CHANGER, game_changers))
+    causes.extend(_game_changer_causes([card for card in cards if CardFlag.GAME_CHANGER in card.flags]))
     if extra_turns := named(CardFlag.EXTRA_TURN):
         if count(CardFlag.EXTRA_TURN) >= MIN_EXTRA_TURN_CARDS:
             causes.append(Cause(BracketTag.RUTHLESS, Reason.EXTRA_TURN_CARDS, extra_turns))
@@ -171,11 +209,31 @@ def _card_causes(cards: Sequence[FlaggedCard]) -> list[Cause]:
     return causes
 
 
+def _game_changer_causes(changers: Sequence[FlaggedCard]) -> list[Cause]:
+    if not changers:
+        return []
+    count = sum(card.quantity for card in changers)
+    tag = BracketTag.RUTHLESS if count > MAX_GAME_CHANGERS else BracketTag.POWERFUL
+    if count > MAX_HIGH_POWER_GAME_CHANGERS:
+        reason = Reason.MANY_GAME_CHANGERS
+    elif count > MAX_GAME_CHANGERS:
+        reason = Reason.GAME_CHANGERS
+    else:
+        reason = Reason.GAME_CHANGER
+    causes = [Cause(tag, reason, tuple(card.name for card in changers))]
+    # Spellbook tags fast mana as any other game changer; the official rules limit it on its own.
+    if fast := [card for card in changers if is_fast_mana(card.name)]:
+        many = sum(card.quantity for card in fast) > MAX_HIGH_POWER_FAST_MANA
+        reason = Reason.MUCH_FAST_MANA if many else Reason.FAST_MANA
+        causes.append(Cause(tag, reason, tuple(card.name for card in fast)))
+    return causes
+
+
 @dataclass(slots=True, frozen=True)
 class BracketCheck:
     # One sentence per disagreement between the set bracket, the profile's ceiling and the estimate.
     notes: tuple[str, ...]
-    # What lifts the estimate above the lower of the set bracket and the ceiling, highest tag first.
+    # What lifts the deck above the lower of the set bracket and the ceiling, highest bracket first.
     causes: tuple[Cause, ...]
 
     @property
@@ -197,17 +255,20 @@ def check_bracket(
         return BracketCheck(tuple(notes), ())
     tag = estimate.tag
     causes = estimate_causes(estimate)
-    expected = causes[0].tag if causes else BracketTag.EXHIBITION
+    expected = min((c.tag for c in causes), key=_SEVERITY.__getitem__, default=BracketTag.EXHIBITION)
     limits = [b for b in (set_bracket, ceiling) if b is not None]
-    if tag is BracketTag.BANNED:
+    floor = _floor(tag, causes)
+    if floor is None:
         notes.append("Commander Spellbook finds cards that are not legal in Commander")
-    elif tag.minimum is not None:
-        if set_bracket is not None and tag.minimum > set_bracket:
-            notes.append(f"the estimate ({tag.brackets}) is above the Archidekt bracket ({set_bracket})")
-        if ceiling is not None and tag.minimum > ceiling:
-            notes.append(f"the estimate ({tag.brackets}) is above the profile's bracket ceiling ({ceiling})")
-        if tag.maximum is not None and set_bracket is not None and set_bracket > tag.maximum:
-            notes.append(f"the deck is set to bracket {set_bracket}, but its cards alone fit {tag.brackets}")
+    else:
+        brackets = _brackets(tag, floor)
+        if set_bracket is not None and floor > set_bracket:
+            notes.append(f"the estimate ({brackets}) is above the Archidekt bracket ({set_bracket})")
+        if ceiling is not None and floor > ceiling:
+            notes.append(f"the estimate ({brackets}) is above the profile's bracket ceiling ({ceiling})")
+        fits = tag.maximum is not None and floor <= tag.maximum
+        if fits and set_bracket is not None and tag.maximum is not None and set_bracket > tag.maximum:
+            notes.append(f"the deck is set to bracket {set_bracket}, but its cards alone fit {brackets}")
     if expected is not tag:
         log.warning("Spellbook's tag %s differs from its rules' %s", tag.label, expected.label)
         notes.append(
@@ -215,8 +276,20 @@ def check_bracket(
             "causes may be incomplete"
         )
     target = min(limits) if limits else None
-    above = tuple(c for c in causes if target is not None and _lifts_above(c.tag, target))
+    above = tuple(c for c in causes if target is not None and _lifts_above(c.bracket, target))
     return BracketCheck(tuple(notes), above)
+
+
+def cause_brackets(cause: Cause) -> str:
+    """The official brackets that allow the cause, as Spellbook writes its tags ("4+", "3-4")."""
+    return cause.tag.brackets if cause.bracket is None else _brackets(cause.tag, cause.bracket)
+
+
+def _brackets(tag: BracketTag, lowest: int) -> str:
+    """The tag's brackets, or from lowest up when the official rules ask more than the tag."""
+    if lowest == tag.minimum:
+        return tag.brackets
+    return str(lowest) if lowest == UNLIMITED else f"{lowest}+"
 
 
 def check_json(check: BracketCheck) -> dict[str, object]:
@@ -225,7 +298,7 @@ def check_json(check: BracketCheck) -> dict[str, object]:
         "causes": [
             {
                 "tag": cause.tag.label,
-                "brackets": cause.tag.brackets,
+                "brackets": cause_brackets(cause),
                 "reason": cause.reason.value,
                 "cards": list(cause.cards),
                 "comboUrl": cause.combo.url if cause.combo else None,
@@ -235,5 +308,5 @@ def check_json(check: BracketCheck) -> dict[str, object]:
     }
 
 
-def _lifts_above(tag: BracketTag, bracket: int) -> bool:
-    return tag.minimum is None or tag.minimum > bracket
+def _lifts_above(lowest: int | None, bracket: int) -> bool:
+    return lowest is None or lowest > bracket

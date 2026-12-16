@@ -141,11 +141,16 @@ so those lists work offline.
 estimate: bracket 4+ (Ruthless), Commander Spellbook 2026-10-16
   ! the estimate (4+) is above the Archidekt bracket (3)
   because of:
-    Ruthless   a fast two-card combo that wins: Kiki-Jiki, Mirror Breaker + Village Bell-Ringer
+    4+   Ruthless   a fast two-card combo that wins: Kiki-Jiki, Mirror Breaker + Village Bell-Ringer
 ```
 
-The causes follow Spellbook's own rules, so they are exactly what lifted its tag, checked against the lower of
-the Archidekt bracket and the ceiling. Tutors are never a cause, since Spellbook doesn't count them. A ceiling
+The causes follow Spellbook's own rules, so they are exactly what lifted its tag. Spellbook's tags predate the
+official bracket update of 2026-12-14, so each cause also says the brackets the official rules allow it, which
+can ask more than its tag: any two-card combo that wins needs bracket 4, as does a fast-mana game changer
+(Ancient Tomb, Mana Vault, the Moxen and the rest of the official list); more than three of those, more than
+six game changers or mass land denial need bracket 5. Those brackets are checked against the lower of the
+Archidekt bracket and the ceiling, highest first. Tutors are never a cause, since Spellbook doesn't count
+them and the official rules no longer limit them. A ceiling
 that differs from the Archidekt bracket, or a deck set above everything its cards fit (bracket 5 with a Spicy
 3-4 estimate), gets a note without cards. If Spellbook's tag ever differs from what its rules give, the note
 says the causes may be incomplete.
@@ -198,8 +203,9 @@ on Archidekt.
 
 An idea marked `! bracket 3+ (game changer)` would lift the deck above the bracket set on Archidekt (or, with
 none set, its estimate's lowest), by
-the official rules (no game changers in brackets 1 and 2, at most three in bracket 3, no mass land denial
-below bracket 4) or by the tag of the combo it completes. `--within-bracket` leaves these out, and
+the official rules of the 2026-12-14 update (no game changers in brackets 1 and 2, at most three in bracket 3
+and six in bracket 4; no fast-mana game changer below bracket 4 and at most three in it; no mass land denial
+below bracket 5) or by the tag of the combo it completes. `--within-bracket` leaves these out, and
 `--max-price 5` leaves out cards over EUR 5 and cards with no price. `-n` sets how many ideas each list
 shows (default 5).
 

@@ -759,18 +759,19 @@ def test_bracket_names_what_lifts_the_estimate_above_the_set_bracket(
     sync(tmp_path, fake)
     lines = bracket(["magda"], tmp_path, fake, own_cache).out.splitlines()
     start = lines.index("  ! the estimate (4+) is above the Archidekt bracket (2)")
-    # Set to 2, the Ruthless and Spicy combos and the Powerful game changer all lift it; ordered by tag.
-    assert lines[start + 1 : start + 5] == [
+    # Set to 2, the combos and the game changer all lift it, the highest official bracket first.
+    assert lines[start + 1 : start + 6] == [
         "  because of:",
         (
-            "    Ruthless   a fast two-card combo that wins: "
+            "    4+   Ruthless   a fast two-card combo that wins: "
             "Magda, Brazen Outlaw + Clock of Omens + Firdoch Core"
         ),
+        "    4+   Powerful   a fast-mana game changer: Ancient Tomb",
         (
-            "    Spicy      a fast combo of about two cards: "
+            "    3-4  Spicy      a fast combo of about two cards: "
             "Ashling, the Limitless + Greenwarden of Murasa + Temur Battlecrier"
         ),
-        "    Powerful   a game changer: Ancient Tomb",
+        "    3+   Powerful   a game changer: Ancient Tomb",
     ]
 
 

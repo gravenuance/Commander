@@ -24,7 +24,7 @@ from commander.carddb import CardDb
 from commander.deckcache import Answer, AnswerSource
 from commander.models import Deck
 from commander.net import Fetcher
-from commander.spellbook import BracketEstimate, BracketTag, SpellbookClient, TwoCard
+from commander.spellbook import BracketEstimate, BracketTag, Combo, ComboFlag, SpellbookClient, TwoCard
 from conftest import FakeSpellbook, Json
 
 NOW = datetime(2026, 10, 15, 12, 0, tzinfo=UTC)
@@ -212,6 +212,18 @@ def report(bracket: int | None, tag: BracketTag | None) -> BracketReport:
 )
 def test_set_bracket_below_the_estimate(bracket: int | None, tag: BracketTag | None, *, below: bool) -> None:
     assert report(bracket, tag).set_below_estimate is below
+
+
+def test_set_bracket_below_what_the_official_rules_ask_of_the_estimate() -> None:
+    # Spellbook tags a medium two-card combo Powerful (3+); bracket 3 allows none since 2026-12-14.
+    wins = frozenset({ComboFlag.RELEVANT})
+    combo = Combo("1-2", BracketTag.POWERFUL, ("A", "B"), ("Win the game",), TwoCard.YES, 3, wins)
+    deck = Deck(1, "deck", "TESTER", 3, "2026-10-15T00:00:00Z", ())
+    estimate = Answer(BracketEstimate(BracketTag.POWERFUL, (combo,)), AnswerSource.FETCHED, NOW, None)
+    assert BracketReport(deck, NO_CARDS, estimate).lowest_bracket == 4
+    assert BracketReport(deck, NO_CARDS, estimate).set_below_estimate is True
+    assert BracketReport(replace(deck, bracket=4), NO_CARDS, estimate).set_below_estimate is False
+    assert report(3, None).lowest_bracket is None
 
 
 def test_estimate_and_source_must_agree() -> None:

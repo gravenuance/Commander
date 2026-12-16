@@ -368,7 +368,7 @@ def _bracket_json(report: BracketReport) -> dict[str, object]:
             "fetchedAt": result.fetched_at.isoformat() if result.fetched_at else None,
             "error": result.error,
             "tag": estimate.tag.label if estimate else None,
-            "minimumBracket": estimate.tag.minimum if estimate else None,
+            "minimumBracket": report.lowest_bracket,
             "brackets": estimate.tag.brackets if estimate else None,
         },
         "setBelowEstimate": report.set_below_estimate,
