@@ -16,6 +16,35 @@ log = logging.getLogger(__name__)
 
 MAX_GAME_CHANGERS = 3
 MIN_EXTRA_TURN_CARDS = 2
+# The official bracket 4 limits (Commander Brackets update of 2026-12-14), which Spellbook's tags predate:
+# up to six game changers, at most three of them fast mana; bracket 3 allows no fast mana.
+MAX_HIGH_POWER_GAME_CHANGERS = 6
+MAX_HIGH_POWER_FAST_MANA = 3
+# The official "Permanent Fast Mana" game changers, by name, casefolded.
+FAST_MANA_GAME_CHANGERS = frozenset(
+    name.casefold()
+    for name in (
+        "Ancient Tomb",
+        "Chrome Mox",
+        "Gaea's Cradle",
+        "Gemstone Caverns",
+        "Grim Monolith",
+        "Lion's Eye Diamond",
+        "Mana Vault",
+        "Mishra's Workshop",
+        "Mox Amber",
+        "Mox Diamond",
+        "Mox Opal",
+        "Serra's Sanctum",
+    )
+)
+
+
+def is_fast_mana(name: str) -> bool:
+    """Whether the card is one of the official fast-mana game changers."""
+    return name.casefold() in FAST_MANA_GAME_CHANGERS
+
+
 # Spellbook's combo speed: 4 and up needs at most 4 mana, 3 at most 6, 2 at most 8.
 FAST = 4
 MEDIUM = 3

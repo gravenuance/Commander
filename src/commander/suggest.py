@@ -13,7 +13,13 @@ from pathlib import Path
 
 from commander.analysis import ANALYZED_ROLES, CATEGORY_ALIASES, game_changers, tagged_count
 from commander.background import run_all
-from commander.bracketcheck import MIN_EXTRA_TURN_CARDS
+from commander.bracketcheck import (
+    MAX_GAME_CHANGERS,
+    MAX_HIGH_POWER_FAST_MANA,
+    MAX_HIGH_POWER_GAME_CHANGERS,
+    MIN_EXTRA_TURN_CARDS,
+    is_fast_mana,
+)
 from commander.budget import NO_BUDGET, Budget, resolved_budget
 from commander.carddb import (
     COLORS,
@@ -56,10 +62,17 @@ CACHE_VERSION = 1
 DEFAULT_COUNT = 5
 # Common deckbuilding guidance; the config file's [targets] table overrides any of them.
 DEFAULT_TARGETS: Mapping[Role, int] = {Role.RAMP: 10, Role.DRAW: 10, Role.REMOVAL: 8, Role.BOARD_WIPE: 2}
-# Official bracket rules (magic.wizards.com/en/formats/commander): game changers allowed per bracket,
-# None meaning any number, and no mass land denial below bracket 4.
-GAME_CHANGER_LIMITS: Mapping[int, int | None] = {1: 0, 2: 0, 3: 3, 4: None, 5: None}
-LOWEST_BRACKET_FOR_MASS_LAND_DENIAL = 4
+# Official bracket rules (Commander Brackets update of 2026-12-14): game changers and the fast-mana ones
+# among them allowed per bracket, None meaning any number, and no mass land denial below bracket 5.
+GAME_CHANGER_LIMITS: Mapping[int, int | None] = {
+    1: 0,
+    2: 0,
+    3: MAX_GAME_CHANGERS,
+    4: MAX_HIGH_POWER_GAME_CHANGERS,
+    5: None,
+}
+FAST_MANA_LIMITS: Mapping[int, int | None] = {1: 0, 2: 0, 3: 0, 4: MAX_HIGH_POWER_FAST_MANA, 5: None}
+LOWEST_BRACKET_FOR_MASS_LAND_DENIAL = 5
 # Two extra-turn cards in a deck are Spellbook's Ruthless, bracket 4 and up (`bracketcheck`).
 LOWEST_BRACKET_FOR_EXTRA_TURN_CARDS = 4
 # Candidates read per role before filtering, so ideas matching a theme can be ranked ahead of the rest.
@@ -184,13 +197,20 @@ def suggest(
         options.ceiling,
         budget,
         extra_turns=tagged_count(main, Role.EXTRA_TURN),
+        fast_mana=fast_mana_count(main),
     )
     picker = _Picker(db, options, screen)
     identity = deck_identity(main)
     data = combos.data
     pieces = (
         combo_pieces(
-            main, data, db, bracket=deck.bracket, changers=screen.changers, extra_turns=screen.extra_turns
+            main,
+            data,
+            db,
+            bracket=deck.bracket,
+            changers=screen.changers,
+            extra_turns=screen.extra_turns,
+            fast_mana=screen.fast_mana,
         )
         if data
         else []
@@ -280,6 +300,8 @@ class IdeaFilter:
     hidden_ids: set[str] = field(default_factory=set[str])
     # The extra-turn cards the deck runs, which decide whether another would raise it.
     extra_turns: int = 0
+    # The fast-mana game changers the deck runs, likewise.
+    fast_mana: int = 0
 
     def banned(self, oracle_ids: Iterable[str]) -> frozenset[str]:
         """The cards among these that the excluded theme matches."""
@@ -299,7 +321,9 @@ class IdeaFilter:
         """The card with what it would raise, or None when the profile, ceiling or budget keeps it out."""
         if self.excludes(info.name, info.oracle_id, banned) or not self.budget.allows(info.cheapest_cents):
             return None
-        raises = card_raise(info, self.bracket, self.changers, extra_turns=self.extra_turns)
+        raises = card_raise(
+            info, self.bracket, self.changers, extra_turns=self.extra_turns, fast_mana=self.fast_mana
+        )
         return None if self.too_high(raises, info.oracle_id) else Admitted(raises)
 
 
@@ -376,18 +400,27 @@ def deck_identity(main: Sequence[ResolvedCard]) -> str | None:
     return "".join(color for color in COLORS if color in colors)
 
 
+def fast_mana_count(main: Sequence[ResolvedCard]) -> int:
+    """How many main-deck cards, copies included, are official fast-mana game changers."""
+    return sum(r.card.quantity for r in main if is_fast_mana(r.card.name))
+
+
 def card_raise(
-    info: CardInfo, bracket: int | None, changers: int, *, extra_turns: int = 0
+    info: CardInfo, bracket: int | None, changers: int, *, extra_turns: int = 0, fast_mana: int = 0
 ) -> BracketRaise | None:
-    """The bracket the card alone would lift a deck to, given the game changers and extra-turn cards it
-    already has."""
+    """The bracket the card alone would lift a deck to, given the game changers, extra-turn cards and
+    fast-mana game changers it already has."""
     if bracket is None:
         return None
     raises: list[BracketRaise] = []
     if info.game_changer:
-        fits = next(b for b in range(bracket, 6) if _changers_fit(b, changers + 1))
+        fits = next(b for b in range(bracket, 6) if _fits(GAME_CHANGER_LIMITS, b, changers + 1))
         if fits > bracket:
             raises.append(BracketRaise(fits, "game changer"))
+    if is_fast_mana(info.name):
+        fits = next(b for b in range(bracket, 6) if _fits(FAST_MANA_LIMITS, b, fast_mana + 1))
+        if fits > bracket:
+            raises.append(BracketRaise(fits, "fast mana"))
     if Role.MASS_LAND_DENIAL in info.roles and bracket < LOWEST_BRACKET_FOR_MASS_LAND_DENIAL:
         raises.append(BracketRaise(LOWEST_BRACKET_FOR_MASS_LAND_DENIAL, "mass land denial"))
     if (
@@ -407,6 +440,7 @@ def combo_pieces(
     bracket: int | None,
     changers: int,
     extra_turns: int = 0,
+    fast_mana: int = 0,
 ) -> list[ComboPiece]:
     """Every card that would complete a near-miss combo, the ones completing most combos first."""
     held_ids = {r.info.oracle_id for r in main if r.info}
@@ -426,7 +460,11 @@ def combo_pieces(
         info = by_id.get(card.oracle_id) if card.oracle_id else by_name.get(card.name.casefold())
         if info is not None and not info.commander_legal:
             continue
-        own = card_raise(info, bracket, changers, extra_turns=extra_turns) if info else None
+        own = (
+            card_raise(info, bracket, changers, extra_turns=extra_turns, fast_mana=fast_mana)
+            if info
+            else None
+        )
         raises = _highest([own, *(_combo_raise(v.tag, bracket) for v in variants)])
         ordered = tuple(sorted(variants, key=lambda v: -(v.popularity or 0)))
         pieces.append(ComboPiece(info.name if info else card.name, info, ordered, raises))
@@ -595,9 +633,9 @@ def find_deck_combos(
     )
 
 
-def _changers_fit(bracket: int, changers: int) -> bool:
-    limit = GAME_CHANGER_LIMITS[bracket]
-    return limit is None or changers <= limit
+def _fits(limits: Mapping[int, int | None], bracket: int, count: int) -> bool:
+    limit = limits[bracket]
+    return limit is None or count <= limit
 
 
 def _combo_raise(tag: BracketTag, bracket: int | None) -> BracketRaise | None:

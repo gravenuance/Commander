@@ -67,7 +67,7 @@ from commander.peersearch import Site
 from commander.playstyle import Fit
 from commander.spellbook import ComboMatches
 from commander.store import StoredDeck
-from commander.suggest import IdeaFilter, combo_pieces, name_keys_of, role_count
+from commander.suggest import IdeaFilter, combo_pieces, fast_mana_count, name_keys_of, role_count
 from commander.themereading import read_deck_themes
 from commander.weightedshare import NO_SHARES, ShareTable, SourceShare, weighted_shares
 
@@ -266,6 +266,7 @@ def compile_ideas(
         profile.bracket_ceiling,
         budget,
         extra_turns=tagged_count(main, Role.EXTRA_TURN),
+        fast_mana=fast_mana_count(main),
     )
     banned = screen.banned(info.oracle_id for info in infos.values())
 

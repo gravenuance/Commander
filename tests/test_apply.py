@@ -260,11 +260,13 @@ def test_an_unset_deck_marks_its_adds_by_the_estimates_lowest_bracket(
 def test_each_add_counts_the_game_changers_added_before_it(
     deck: Deck, db: CardDb, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seen: list[tuple[str, int]] = []
+    seen: list[tuple[str, int, int]] = []
 
-    def record(info: CardInfo, _bracket: int | None, changers: int, *, extra_turns: int) -> None:
+    def record(
+        info: CardInfo, _bracket: int | None, changers: int, *, extra_turns: int, fast_mana: int = 0
+    ) -> None:
         assert extra_turns == 0
-        seen.append((info.name, changers))
+        seen.append((info.name, changers, fast_mana))
 
     monkeypatch.setattr("commander.apply.card_raise", record)
     adds = [
@@ -276,7 +278,19 @@ def test_each_add_counts_the_game_changers_added_before_it(
 
     resolve_plan(replace(deck, bracket=3), plan(adds), db)
 
-    assert seen == [("Jeska's Will", 0), ("Arcane Signet", 1), ("Ancient Tomb", 1), ("Mind Stone", 2)]
+    # Ancient Tomb is a fast-mana game changer, counted among both for the adds after it.
+    assert seen == [
+        ("Jeska's Will", 0, 0),
+        ("Arcane Signet", 1, 0),
+        ("Ancient Tomb", 1, 0),
+        ("Mind Stone", 2, 1),
+    ]
+
+
+def test_an_added_fast_mana_game_changer_lifts_a_bracket_three_deck_to_four(deck: Deck, db: CardDb) -> None:
+    resolution = resolve_plan(replace(deck, bracket=3), plan([AddCard("Ancient Tomb")]), db)
+
+    assert resolution.changes[0].raises == BracketRaise(4, "fast mana")
 
 
 def test_the_second_added_extra_turn_card_is_marked_as_lifting_the_bracket(
@@ -291,7 +305,9 @@ def test_the_second_added_extra_turn_card_is_marked_as_lifting_the_bracket(
     monkeypatch.setattr(CardDb, "card_named", as_extra_turn)
 
     resolution = resolve_plan(
-        replace(deck, bracket=3), plan([AddCard("Arcane Signet"), AddCard("Ancient Tomb")]), db
+        replace(deck, bracket=3),
+        plan([AddCard("Arcane Signet"), AddCard("Mind Stone", set_code="mbc")]),
+        db,
     )
 
     assert [change.raises for change in resolution.changes] == [None, BracketRaise(4, "extra turn cards")]

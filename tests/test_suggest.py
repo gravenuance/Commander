@@ -26,6 +26,7 @@ from commander.suggest import (
     card_raise,
     combos_cache,
     cut_candidates,
+    fast_mana_count,
     find_combos,
     find_deck_combos,
     fresh_saved_combos,
@@ -270,10 +271,12 @@ def test_deck_without_a_commander_gets_no_role_ideas(deck: Deck, db: CardDb) -> 
     assert (result.identity, result.roles) == (None, ())
 
 
-def changer(*, game_changer: bool = True, roles: frozenset[Role] = frozenset()) -> CardInfo:
+def changer(
+    *, game_changer: bool = True, roles: frozenset[Role] = frozenset(), name: str = "Card"
+) -> CardInfo:
     return CardInfo(
         oracle_id="id",
-        name="Card",
+        name=name,
         mana_cost="{1}",
         cmc=1.0,
         type_line="Sorcery",
@@ -293,23 +296,52 @@ def changer(*, game_changer: bool = True, roles: frozenset[Role] = frozenset()) 
         (changer(), 2, 0, BracketRaise(3, "game changer")),
         (changer(), 3, 2, None),
         (changer(), 3, 3, BracketRaise(4, "game changer")),
-        (changer(), 4, 9, None),
+        # Bracket 4 allows six game changers since the 2026-12-14 update; bracket 5 any number.
+        (changer(), 4, 5, None),
+        (changer(), 4, 6, BracketRaise(5, "game changer")),
+        (changer(), 5, 20, None),
         (changer(), None, 0, None),
         (changer(game_changer=False), 1, 0, None),
+        # Bracket 4 bars mass land denial too, so it lifts any deck below 5 to 5.
         (
             changer(game_changer=False, roles=frozenset({Role.MASS_LAND_DENIAL})),
             3,
             0,
-            BracketRaise(4, "mass land denial"),
+            BracketRaise(5, "mass land denial"),
         ),
-        (changer(game_changer=False, roles=frozenset({Role.MASS_LAND_DENIAL})), 4, 0, None),
-        (changer(roles=frozenset({Role.MASS_LAND_DENIAL})), 2, 0, BracketRaise(4, "mass land denial")),
+        (
+            changer(game_changer=False, roles=frozenset({Role.MASS_LAND_DENIAL})),
+            4,
+            0,
+            BracketRaise(5, "mass land denial"),
+        ),
+        (changer(game_changer=False, roles=frozenset({Role.MASS_LAND_DENIAL})), 5, 0, None),
+        (changer(roles=frozenset({Role.MASS_LAND_DENIAL})), 2, 0, BracketRaise(5, "mass land denial")),
     ],
 )
 def test_card_raise_follows_the_official_bracket_limits(
     card: CardInfo, bracket: int | None, changers: int, expected: BracketRaise | None
 ) -> None:
     assert card_raise(card, bracket, changers) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "bracket", "fast_mana", "expected"),
+    [
+        # Bracket 3 allows no fast-mana game changer; bracket 4 up to three of them.
+        ("Mox Diamond", 3, 0, BracketRaise(4, "fast mana")),
+        ("Mox Diamond", 2, 0, BracketRaise(4, "fast mana")),
+        ("Ancient Tomb", 4, 2, None),
+        ("Ancient Tomb", 4, 3, BracketRaise(5, "fast mana")),
+        ("Ancient Tomb", 5, 9, None),
+        # A game changer of another kind, such as a tutor, fits bracket 3.
+        ("Demonic Tutor", 3, 3, None),
+    ],
+)
+def test_fast_mana_game_changers_have_their_own_limits(
+    name: str, bracket: int, fast_mana: int, expected: BracketRaise | None
+) -> None:
+    assert card_raise(changer(name=name), bracket, 0, fast_mana=fast_mana) == expected
 
 
 @pytest.mark.parametrize(
@@ -609,6 +641,25 @@ def test_the_filter_counts_the_extra_turn_cards_the_deck_holds(db: CardDb) -> No
     admitted = screen.admit(turn, frozenset())
     assert admitted is not None
     assert admitted.raises == BracketRaise(4, "extra turn cards")
+
+
+def test_the_filter_counts_the_fast_mana_the_deck_holds(db: CardDb) -> None:
+    screen = replace(screen_for(db), bracket=4, fast_mana=3)
+    admitted = screen.admit(changer(name="Mox Opal"), frozenset())
+    assert admitted is not None
+    assert admitted.raises == BracketRaise(5, "fast mana")
+
+
+def test_fast_mana_is_counted_by_name_and_copies() -> None:
+    vault = resolved("Mana Vault", "Artifact", 100)
+    main = [
+        replace(vault, card=replace(vault.card, quantity=2)),
+        resolved("gaea's cradle", "Legendary Land", 200),
+        # Sol Ring is fast mana but no game changer.
+        resolved("Sol Ring", "Artifact", 1),
+        resolved("Mox Opal", "Legendary Artifact", 300),
+    ]
+    assert fast_mana_count(main) == 4
 
 
 def card_info(db: CardDb, name: str) -> CardInfo:

@@ -19,6 +19,7 @@ from commander.archidekt_edit import (
     label_value,
     new_entry_state,
 )
+from commander.bracketcheck import is_fast_mana
 from commander.carddb import CardDb, CardInfo, Printing, Role, front_type, name_keys
 from commander.copylimit import copy_limit
 from commander.models import COMMANDER_CATEGORY, DONT_HAVE_LABEL, Deck, DeckCard
@@ -26,7 +27,7 @@ from commander.net import NetworkError
 from commander.plan import AddCard, Plan, RemoveCard
 from commander.pricing import FOIL_FINISH, NONFOIL_FINISH
 from commander.scryfall import SetCard
-from commander.suggest import BracketRaise, card_raise, deck_identity
+from commander.suggest import BracketRaise, card_raise, deck_identity, fast_mana_count
 
 log = logging.getLogger(__name__)
 
@@ -130,6 +131,8 @@ class _Resolver:
     bracket: int | None
     # The extra-turn cards the deck holds, counting those added so far; two lift a deck to bracket 4.
     extra_turns: int = 0
+    # The fast-mana game changers the deck holds, counting those added so far; bracket 4 allows three.
+    fast_mana: int = 0
     # Upcoming cards the card data lacks, by casefolded name, for an add of one (`_add_unlisted`).
     snapshots: Mapping[str, SetCard] = field(default_factory=dict[str, SetCard])
     problems: list[str] = field(default_factory=list[str])
@@ -204,7 +207,9 @@ class _Resolver:
         if held:
             self._hold(info.name, wanted, held)
             return changers
-        raises = card_raise(info, self.bracket, changers, extra_turns=self.extra_turns)
+        raises = card_raise(
+            info, self.bracket, changers, extra_turns=self.extra_turns, fast_mana=self.fast_mana
+        )
         pick = self._printing(info, wanted)
         if pick is None:
             return changers
@@ -228,6 +233,8 @@ class _Resolver:
         )
         if Role.EXTRA_TURN in info.roles:
             self.extra_turns += 1
+        if is_fast_mana(info.name):
+            self.fast_mana += 1
         return changers + 1 if info.game_changer else changers
 
     def _add_unlisted(self, wanted: AddCard, identity: str | None, changers: int) -> int:
@@ -355,6 +362,7 @@ def resolve_plan(
         categories or {},
         bracket,
         extra_turns=tagged_count(main, Role.EXTRA_TURN),
+        fast_mana=fast_mana_count(main),
         snapshots={key: card for card in upcoming for key in name_keys(card.name)},
     )
     identity = deck_identity(main)
