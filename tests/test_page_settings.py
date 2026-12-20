@@ -64,6 +64,23 @@ def test_the_dialog_lists_each_grace_card_with_its_factor() -> None:
     assert (seen["name"], seen["factor"]) == ("", "3")
 
 
+def test_settings_shows_the_current_decks_search_even_without_isolation() -> None:
+    seen = run("""
+    state.view = { id: 1, grace: { lists: 42, discovery: {
+      matched: 7, minimum: 2, windowDays: 180, added: 3, incomplete: false
+    } } };
+    await open();
+    const summary = $("settings-grace-summary");
+    const text = summary.textContent;
+    $("settings-dialog").close();
+    state.current = 2;
+    await open();
+    return { text, hidden: summary.hidden };
+    """)
+    assert seen["text"] == "Found 7 lists with 2+ grace cards in 180 days · 3 added · 42 lists counted"
+    assert seen["hidden"] is True
+
+
 def test_a_deck_without_grace_cards_lists_none() -> None:
     assert run("await open({ grace: [] }); return rows();") == []
 

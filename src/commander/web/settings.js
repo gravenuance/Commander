@@ -34,6 +34,10 @@ async function openSettings() {
     $("settings-grace-factor").value = String(DEFAULT_GRACE);
     $("settings-isolate").value = settingsState.isolate === null ? "" : String(settingsState.isolate);
     $("settings-deck").textContent = $("deck-short").textContent;
+    const summary = $("settings-grace-summary");
+    const last = state.view?.id === deck && answer.grace.length ? discoveryLine(state.view.grace) : "";
+    summary.textContent = last;
+    summary.hidden = !last;
     $("settings-error").hidden = true;
     renderSettings();
     renderGrace();

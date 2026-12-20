@@ -6,7 +6,7 @@ of one, so each list still counts as about one vote and the weights only reorder
 sources then pool by their list counts. A card counts once per list.
 
 A deck can name grace cards (ADR 0039): a list holding one weighs its factor more, so the lists that play
-like the deck count for more. The factors multiply, capped at MAX_GRACE, before the weights are scaled.
+like the deck count for more. The factors multiply before scaling, up to 10 per match and 40 per list.
 A deck can also isolate (ADR 0070): only the lists holding enough grace cards count, as long as
 MIN_ISOLATED_LISTS of them do.
 
@@ -17,13 +17,13 @@ the Kish effective sample size of the weights, so a few heavy lists count as the
 import logging
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 
 from commander.answers import card_key
 from commander.deckcache import Clock
-from commander.metadata import MetaData, PeerList, listed_entries
+from commander.metadata import GraceDiscovery, MetaData, PeerList, listed_entries
 from commander.tournaments import Entry
 
 log = logging.getLogger(__name__)
@@ -36,8 +36,9 @@ EVENT_SIZE_BASE = 16
 MIN_SIZE_FACTOR = 0.25
 # 95% confidence, two-sided.
 WILSON_Z = 1.96
-# The most a grace card's factor, or the product of several, can multiply a list's weight by.
+# The most one grace card can multiply a list's weight by.
 MAX_GRACE = 10.0
+MAX_LIST_GRACE = 40.0
 # Isolating needs this many lists holding the grace cards: under it one list moves a share by 20 points or
 # more, so the soft weights are used. The same order as meta.MIN_PEER_LISTS (3) and THIN_LISTS (10), which
 # this module cannot import.
@@ -102,6 +103,7 @@ class ShareTable:
     graced: int = 0
     # What the isolate setting did; None when the profile does not ask for it or no list was read.
     isolation: Isolation | None = None
+    discovery: GraceDiscovery | None = None
 
     def __bool__(self) -> bool:
         return self.absent.total > 0
@@ -165,7 +167,7 @@ def weighted_shares(
     data: MetaData | None, *, now: Clock, grace: Mapping[str, float] = NO_GRACE, isolate: int | None = None
 ) -> ShareTable:
     """Each card's weighted share of the commander's lists with a decklist in the window and of its recent
-    Archidekt and Moxfield decks; NO_SHARES when there are none.
+    Archidekt and Moxfield decks, including any found by the deck's grace search.
 
     grace maps `card_key`s to the factor a list holding the card weighs more by (the profile's, ADR 0039).
     isolate counts only the lists and decks holding at least that many grace cards (ADR 0070), unless fewer
@@ -173,6 +175,7 @@ def weighted_shares(
     """
     if data is None:
         return NO_SHARES
+    discovery = data.discovery if grace else None
     moment = now()
     lists = listed_entries(data)
     peers = data.peers.data.decks if data.peers.data else ()
@@ -188,7 +191,7 @@ def weighted_shares(
     archidekt = _Source.of(held_in_decks, _graced(deck_weights, held_in_decks, grace))
     total = meta.total + archidekt.total
     if not total:
-        return NO_SHARES
+        return replace(NO_SHARES, discovery=discovery) if discovery is not None else NO_SHARES
     cards = {
         key: WeightedShare(
             (meta.weight.get(key, 0.0) + archidekt.weight.get(key, 0.0)) / total,
@@ -205,6 +208,7 @@ def weighted_shares(
         effective_sample_size([*meta.scaled, *archidekt.scaled]),
         graced_count([*held_in_lists, *held_in_decks], grace),
         isolation,
+        discovery,
     )
 
 
@@ -235,12 +239,11 @@ def _holding(
 
 
 def grace_factor(held: Iterable[str], grace: Mapping[str, float]) -> float:
-    """The product of the grace factors of the cards (by `card_key`) a list holds, at most MAX_GRACE; 1 when
-    it holds none."""
-    factor = 1.0
-    for key in held:
-        factor *= grace.get(key, 1.0)
-    return min(factor, MAX_GRACE)
+    """Multiply the distinct matched grace factors up to the list's cap."""
+    if not grace or not (matched := grace.keys() & held):
+        return 1.0
+    cap = min(MAX_GRACE * len(matched), MAX_LIST_GRACE)
+    return min(math.prod(grace[key] for key in matched), cap)
 
 
 def graced_count(held: Iterable[frozenset[str]], grace: Mapping[str, float]) -> int:

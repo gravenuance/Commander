@@ -503,6 +503,37 @@ def test_the_breakdown_says_when_only_the_lists_holding_enough_grace_cards_count
     ]
 
 
+def test_the_breakdown_and_tooltip_show_lists_found_added_and_counted_by_grace() -> None:
+    seen = run(
+        """
+    const share = combined(0.6, 3, 5, { meta: part(0.6, 3, 5), tip: "meta 60% (3/5 lists)" });
+    const gridCard = { name: "Sol Ring", quantity: 1, image: null, category: "Artifact", label: "",
+      labelColour: null, cents: 100, share };
+    const grace = { ..."""
+        + GRACE
+        + """, holding: 5, lists: 5,
+      discovery: { minimum: 2, matched: 5, added: 2, windowDays: 120, incomplete: false },
+      isolation: { minimum: 2, matched: 5, read: 30, applied: true, note: null } };
+    state.view = { grace };
+    const title = buildGridCard(gridCard).querySelector(".share").title;
+    const tile = buildTile(card({ share }));
+    const incomplete = graceLine({ ...grace, holding: 3, lists: 30, isolation: null,
+      discovery: { minimum: 2, matched: 0, added: 0, windowDays: 120, incomplete: true } });
+    return { title, breakdown: texts(tile, ".share-grace"), incomplete };
+    """
+    )
+    line = (
+        "Counting only lists with 2+ of Basalt Monolith ×3, Rings of Brighthearth ×2: 5 of 30 lists"
+        " · Found 5 lists with 2+ grace cards in 120 days · 2 added · 5 lists counted"
+    )
+    assert seen["title"] == f"meta 60% (3/5 lists)\n{line}"
+    assert seen["breakdown"] == [line]
+    assert seen["incomplete"] == (
+        "Weighted toward lists with Basalt Monolith ×3, Rings of Brighthearth ×2: 3 of 30 hold one"
+        " · Found 0 lists with 2+ grace cards in 120 days · 30 lists counted · Search incomplete"
+    )
+
+
 def test_the_grid_tooltip_names_two_grace_cards_and_counts_the_rest() -> None:
     seen = run("""
     const gridCard = { name: "Sol Ring", quantity: 1, image: null, category: "Artifact", label: "",

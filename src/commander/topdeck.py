@@ -70,6 +70,8 @@ REQUEST_INTERVAL_SECONDS = 12.0
 CHUNK_DAYS = 7
 # Events that started in the last days may still be playing, so those days are asked for again next time.
 GRACE_DAYS = 3
+# A wider grace-card search can look this far back from today.
+MAX_HISTORY_DAYS = 180
 SLOW_QUERY_SECONDS = 30.0
 # A Commander deck has about a hundred cards; far more is not a deck.
 MAX_DECK_CARDS = 400
@@ -99,6 +101,10 @@ class _Window:
     until: date
 
 
+class _ReadState(threading.local):
+    note: StaleNote | None = None
+
+
 class TopdeckClient:
     """The tournament source: fetches the events a window lacks, then answers from the stored ones."""
 
@@ -119,7 +125,10 @@ class TopdeckClient:
         self._keys = keys
         # Lists and the meta field read side by side: one fetches, the other waits and reads what it stored.
         self._lock = threading.Lock()
-        self._loaded: tuple[_Window, list[TournamentRecord], StaleNote | None] | None = None
+        self._loaded: tuple[_Window, list[TournamentRecord]] | None = None
+        self._checked_until: date | None = None
+        self._checked: dict[date, StaleNote | None] = {}
+        self._read = _ReadState()
         # The first key or network failure: a sync reads once per deck, so later reads give up unsent.
         self._failure: TopdeckKeyError | TopdeckStoreError | NetworkError | None = None
 
@@ -149,9 +158,8 @@ class TopdeckClient:
         return tuple(found[:limit])
 
     def stale_note(self) -> StaleNote | None:
-        """Set when the window last read was answered from the store because fetching the rest failed."""
-        with self._lock:
-            return None if self._loaded is None else self._loaded[2]
+        """Set when this caller's last read used the store because fetching the rest failed."""
+        return self._read.note
 
     def load(self, *, since: date, until: date) -> None:
         try:
@@ -189,12 +197,21 @@ class TopdeckClient:
         """The stored events in the window with enough players, after fetching the days the store lacks."""
         window = _Window(since, until)
         with self._lock:
-            if self._loaded is None or self._loaded[0] != window:
-                note, fetched = self._refresh(window)
-                # After a fetch the load also drops the events that left the window, in the same pass.
-                self._loaded = (window, self._store.load_window(since, until, prune=fetched), note)
+            self._read.note = None
+            if self._checked_until != until:
+                self._checked_until = until
+                self._checked.clear()
+            fetched = False
+            if since not in self._checked:
+                self._checked[since], fetched = self._refresh(window)
+            self._read.note = self._checked[since]
+            if self._loaded is None or self._loaded[0].until != until or since < self._loaded[0].since:
+                coverage = self._store.coverage()
+                oldest = min(since, _day(coverage.first)) if coverage and coverage.keep_history else since
+                # The wider and ordinary queries share the decoded events and prune in the same pass.
+                self._loaded = (_Window(oldest, until), self._store.load_window(oldest, until, prune=fetched))
             events = self._loaded[1]
-        return [e for e in events if e.tournament.size >= min_event_size]
+        return [e for e in events if e.tournament.held_on >= since and e.tournament.size >= min_event_size]
 
     def _refresh(self, window: _Window) -> tuple[StaleNote | None, bool]:
         """Fetch what the store lacks, and say whether anything was fetched; if that fails and an earlier run
@@ -202,9 +219,7 @@ class TopdeckClient:
         to the caller."""
         before = self._store.coverage()
         try:
-            if self._failure is not None:
-                raise self._failure
-            return None, self._ensure(window)
+            return None, self._ensure(window, before)
         except (TopdeckError, NetworkError) as error:
             if isinstance(error, TopdeckKeyError | TopdeckStoreError | NetworkError):
                 self._failure = error
@@ -217,33 +232,46 @@ class TopdeckClient:
             )
             return note, False
 
-    def _ensure(self, window: _Window) -> bool:
-        """Fetch the days of the window the store has not seen, oldest first, saving as each week arrives;
-        whether it fetched any."""
+    def _ensure(self, window: _Window, coverage: Coverage | None) -> bool:
+        """Fill in missing days and update the settled span after each chunk."""
         need_first = _start_of(window.since)
         need_last = _start_of(window.until) + _DAY - 1
         settled = need_last - GRACE_DAYS * _DAY
-        coverage = self._store.coverage()
-        if coverage is not None and coverage.first <= need_first <= coverage.last + 1:
-            first, covered = max(coverage.first, need_first), coverage.last
+        if coverage is not None and need_first <= coverage.last + 1 and coverage.first <= need_last + 1:
+            first, covered = coverage.first, coverage.last
+            keep_history = coverage.keep_history or need_first < first
         else:
             first, covered = need_first, need_first - 1
+            keep_history = False
+        backfilled = need_first < first
+        while need_first < first:
+            # Start next to the saved span, so a failed backfill can resume after the last saved week.
+            start = max(need_first, first - CHUNK_DAYS * _DAY)
+            self._save_chunk(start, first - 1, Coverage(start, covered, keep_history))
+            first = start
         cursor = covered + 1
         if cursor > settled:
-            return False
+            return backfilled
+        horizon = _start_of(window.until) - MAX_HISTORY_DAYS * _DAY
+        first = min(need_first, max(first, horizon)) if keep_history else need_first
         while cursor <= need_last:
             end = min(cursor + CHUNK_DAYS * _DAY - 1, need_last)
-            records = self._fetch_fitting(cursor, end)
-            self._loaded = None
             covered = max(covered, min(end, settled))
-            try:
-                for record in records:
-                    self._store.save(record)
-                self._store.set_coverage(Coverage(first, covered))
-            except OSError as error:
-                raise TopdeckStoreError(f"TopDeck events could not be stored: {error}") from error
+            self._save_chunk(cursor, end, Coverage(first, covered, keep_history))
             cursor = end + 1
         return True
+
+    def _save_chunk(self, start: int, end: int, coverage: Coverage) -> None:
+        if self._failure is not None:
+            raise self._failure
+        records = self._fetch_fitting(start, end)
+        self._loaded = None
+        try:
+            for record in records:
+                self._store.save(record)
+            self._store.set_coverage(coverage)
+        except OSError as error:
+            raise TopdeckStoreError(f"TopDeck events could not be stored: {error}") from error
 
     def _fetch_fitting(self, start: int, end: int) -> list[TournamentRecord]:
         """The events started from `start` to `end`. An answer over the size cap is asked for again in two

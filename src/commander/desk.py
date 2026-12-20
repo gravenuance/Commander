@@ -100,6 +100,7 @@ from commander.deckthemes import merge_themes
 from commander.deckview import card_images, decklist_json
 from commander.fetchpriority import FetchPriority
 from commander.fsutil import files_stamp
+from commander.grace import GraceSearch
 from commander.ideas import gather_idea_pools, idea_labels, merge_deck_ideas
 from commander.labels import LabelError, label_options, set_label
 from commander.landswap import comparison_lists, guard_json
@@ -113,6 +114,7 @@ from commander.metadata import (
     MetaSources,
     cache_stamp,
     gather_for,
+    gather_grace,
     meta_sources,
     topdeck_client,
 )
@@ -351,6 +353,14 @@ def _decks(count: int) -> str:
 
 
 @dataclass(slots=True, frozen=True)
+class _Sample:
+    stamp: str
+    supplemental: FilesRead
+    data: MetaData | None
+    shares: ShareTable
+
+
+@dataclass(slots=True, frozen=True)
 class DeskSettings:
     workspace: Path
     card_db: Path
@@ -401,7 +411,7 @@ class Desk:
         # Per deck: the day and bracket, and the cache files the meta answers were read from; then what was
         # made of them.
         self._pools: dict[int, tuple[str, FilesRead, MetaData]] = {}
-        self._tables: dict[int, tuple[str, ShareTable]] = {}
+        self._tables: dict[int, _Sample] = {}
         self._rules: dict[int, tuple[str, CutRules]] = {}
         # The deck list's rows by deck folder, each with the stamp of the files it was made from.
         self._rows: dict[Path, tuple[str, Json]] = {}
@@ -1759,7 +1769,9 @@ class Desk:
                 board_service.close_held()
                 board_service.clear_met_counts()
                 return
-            data = self._pool_of(current.deck)
+            data = self._sample(current).data
+            if data is None:
+                return
             with LazyClient(self._client_factory) as http:
                 pools = gather_idea_pools(
                     current,
@@ -1828,10 +1840,14 @@ class Desk:
         if card is None or card.status is not Status.REJECTED or not card.relabellable:
             return None
         with self._db() as db:
-            labels = idea_labels(stored.deck, self._pool(stored.deck), db, self._shares(stored), [card])
+            sample = self._sample(stored)
+            labels = idea_labels(stored.deck, sample.data, db, sample.shares, [card])
         return labels.get(card.id)
 
     def _shares(self, stored: StoredDeck) -> ShareTable:
+        return self._sample(stored).shares
+
+    def _sample(self, stored: StoredDeck) -> _Sample:
         """Each card's weighted share of the lists other players run with the deck's commander, from cached
         answers and weighted by the deck's grace cards; empty without any lists. Kept until the cached
         answers or the deck's profile change."""
@@ -1839,17 +1855,30 @@ class Desk:
         playing = self._effective(deck)
         stamp = (
             f"{files_stamp(stored.folder, ('profile.toml',))}"
-            f"|{self._meta_stamp(playing)}|{self._now().date()}|{playing.bracket}"
+            f"|{self._meta_stamp(playing)}|{self._now().date()}|{playing.bracket}|{playing.commanders}"
         )
         known = self._tables.get(deck.id)
-        if known is not None and known[0] == stamp:
-            return known[1]
+        if known is not None and known.stamp == stamp and known.supplemental.current():
+            return known
         profile = read_profile(stored.folder)
-        table = weighted_shares(
-            self._pool(deck), now=self._now, grace=profile.grace_by_key(), isolate=profile.isolate
-        )
-        self._tables[deck.id] = (stamp, table)
-        return table
+        data = self._pool_of(playing) if playing.commanders else None
+        with logging_reads() as reads:
+            if profile.grace and data is not None:
+                with LazyClient(self._client_factory) as http:
+                    data = gather_grace(
+                        playing,
+                        data,
+                        GraceSearch.for_profile(profile),
+                        self._meta_sources(http),
+                        self._settings.cache,
+                        now=self._now,
+                        refresh=False,
+                        offline=True,
+                    )
+        table = weighted_shares(data, now=self._now, grace=profile.grace_by_key(), isolate=profile.isolate)
+        sample = _Sample(stamp, reads.taken(), data, table)
+        self._tables[deck.id] = sample
+        return sample
 
     def _deck_rules(
         self, stored: StoredDeck, main: Sequence[ResolvedCard], profile: Profile, db: CardDb
@@ -1857,11 +1886,11 @@ class Desk:
         """The deck's cut rules, kept until its snapshot, its profile, the cached meta answers or the card
         data change; the mana guard in them remembers its answers for as long."""
         estimates = self._settings.cache / SPELLBOOK_CACHE_FOLDER
-        playing = self._effective(stored.deck)
+        sample = self._sample(stored)
         stamp = (
-            f"{files_stamp(stored.folder, ('deck.json', 'profile.toml'))}"
-            f"|{self._meta_stamp(playing)}|{self._card_data_stamp()}|{self._now().date()}"
-            f"|{playing.bracket}|{files_stamp(estimates, (f'{stored.deck.id}.json',))}"
+            f"{files_stamp(stored.folder, (SNAPSHOT_FILE,))}"
+            f"|{sample.stamp}|{sample.supplemental.key}|{self._card_data_stamp()}"
+            f"|{files_stamp(estimates, (f'{stored.deck.id}.json',))}"
         )
         known = self._rules.get(stored.deck.id)
         if known is not None and known[0] == stamp:
@@ -1875,7 +1904,7 @@ class Desk:
             self._pool(stored.deck),
             now=self._now,
             estimate=estimate,
-            shares=self._shares(stored),
+            shares=sample.shares,
         )
         self._rules[stored.deck.id] = (stamp, rules)
         return rules
@@ -2144,8 +2173,7 @@ def _isolate_from_page(value: object) -> int | None:
 
 
 def _grace_json(profile: Profile, shares: ShareTable) -> Json:
-    """The deck's grace cards with their factors, how many of the lists counted hold at least one, and, when
-    the profile isolates, what that did (`isolation`)."""
+    """The deck's grace cards, how many counted lists hold them and what discovery and isolation did."""
     view: Json = {
         "cards": [{"name": name, "factor": factor} for name, factor in profile.grace.items()],
         "holding": shares.graced,
@@ -2159,6 +2187,15 @@ def _grace_json(profile: Profile, shares: ShareTable) -> Json:
             "read": isolation.read,
             "applied": isolation.applied,
             "note": isolation.note,
+        }
+    discovery = shares.discovery
+    if discovery is not None:
+        view["discovery"] = {
+            "minimum": discovery.minimum,
+            "matched": discovery.matched,
+            "added": discovery.added,
+            "windowDays": discovery.window_days,
+            "incomplete": discovery.incomplete,
         }
     return view
 

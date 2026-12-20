@@ -14,6 +14,15 @@ SINCE = date(2026, 10, 1)
 UNTIL = date(2026, 10, 31)
 
 
+@pytest.mark.parametrize(("first", "last"), [(-(10**30), 1), (200, 1), (1, 10**30)])
+def test_invalid_coverage_is_a_cache_miss(tmp_path: Path, first: int, last: int) -> None:
+    folder = tmp_path / FOLDER
+    folder.mkdir()
+    contents = {"version": STORE_VERSION, "first": first, "last": last, "keepHistory": True}
+    (folder / "coverage.json").write_text(json.dumps(contents), encoding="utf-8")
+    assert TournamentStore(tmp_path).coverage() is None
+
+
 def record(tid: str, *decks: DeckEntry, held_on: date = date(2026, 10, 5)) -> TournamentRecord:
     return TournamentRecord(Tournament(tid, held_on, 64, 8), decks)
 

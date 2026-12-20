@@ -18,6 +18,7 @@ for a day unless stated, and the sources are fetched in parallel, each at its ow
 
 import logging
 import os
+import sys
 import threading
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
@@ -51,6 +52,7 @@ from commander.deckcache import (
 )
 from commander.deckreads import FOLDER as DECK_READS_FOLDER
 from commander.deckreads import DeckRead, DeckReads, decode_multiples, read_of
+from commander.grace import EXTRA_PAGES, EXTRA_READS, MATCH_TARGET, GraceSearch
 from commander.jsonshape import (
     ShapeError,
     as_list,
@@ -98,7 +100,13 @@ from commander.spellbook import (
     SpellbookError,
     deck_request,
 )
-from commander.topdeck import REQUEST_INTERVAL_SECONDS, SLOW_QUERY_SECONDS, TopdeckClient, TopdeckError
+from commander.topdeck import (
+    MAX_HISTORY_DAYS,
+    REQUEST_INTERVAL_SECONDS,
+    SLOW_QUERY_SECONDS,
+    TopdeckClient,
+    TopdeckError,
+)
 from commander.topdeckstore import TournamentStore
 from commander.tournaments import (
     CommanderStats,
@@ -194,6 +202,19 @@ class PeerLists:
     missing: tuple[tuple[Site, str], ...] = ()
     # Each site whose refresh failed, with why, while its stored decks stand in; reported the same way.
     stale: tuple[tuple[Site, str], ...] = ()
+    # A joined sample counts one copy but must exclude both IDs from further searches.
+    cross_posts: tuple[PeerDeck, ...] = ()
+
+
+@dataclass(slots=True, frozen=True)
+class GraceDiscovery:
+    """Matches in the full sample, before isolation, and how many the wider search contributed."""
+
+    minimum: int
+    matched: int
+    added: int
+    window_days: int
+    incomplete: bool
 
 
 @dataclass(slots=True, frozen=True)
@@ -206,6 +227,7 @@ class MetaData:
     combos: Answer[tuple["CommanderCombos", ...]]
     # The combos inside the deck itself, which the meta's answers are checked against.
     own_combos: Answer[tuple[ComboDetail, ...]]
+    discovery: GraceDiscovery | None = None
 
 
 # Reads the meta that needs TopDeck and joins it with what was started earlier.
@@ -347,6 +369,10 @@ def utc_today(now: datetime) -> date:
 
 def window_start(now: datetime, settings: MetaSettings) -> date:
     return utc_today(now) - timedelta(days=settings.window_days)
+
+
+def _grace_days(days: int) -> int:
+    return min(days * 2, MAX_HISTORY_DAYS)
 
 
 def _own_step(deck: Deck, name: str) -> str:
@@ -614,6 +640,240 @@ def start_gather_peers(
     return finish
 
 
+def gather_grace(
+    deck: Deck,
+    data: MetaData,
+    search: GraceSearch,
+    sources: MetaSources,
+    cache_root: Path,
+    *,
+    now: Clock,
+    refresh: bool,
+    offline: bool = False,
+    warn: Progress | None = None,
+    on_progress: Progress | None = None,
+    on_done: Progress | None = None,
+) -> MetaData:
+    """Supplement a sparse grace sample for shares and ideas, leaving the ordinary meta alone."""
+    if not search.keys:
+        return data
+    recent = listed_entries(data)
+    peers = data.peers.data.decks if data.peers.data else ()
+    matches = sum(search.matches(c.name for c in e.cards) for e in recent)
+    matches += sum(search.matches(p.cards) for p in peers)
+    days = sources.settings.window_days
+    incomplete = bool(
+        (data.lists.error and data.lists.error not in NOT_READ)
+        or data.peers.error
+        or (data.peers.data and data.peers.data.skipped)
+    )
+    if incomplete and warn:
+        warn(f"{deck.short_name}: some ordinary lists were unavailable for grace discovery")
+    if matches >= MATCH_TARGET:
+        return replace(data, discovery=GraceDiscovery(search.minimum, matches, 0, days, incomplete))
+
+    wider = _GraceGather(
+        deck,
+        search,
+        sources,
+        cache_root / CACHE_FOLDER,
+        now,
+        refresh,
+        offline,
+        _grace_days(days),
+        utc_today(now()),
+    )
+    with _Steps(on_progress, on_done).running(f"{deck.short_name}: looking for grace cards"):
+        return wider.supplement(data, matches, warn, incomplete=incomplete)
+
+
+@dataclass(slots=True, frozen=True)
+class _GraceGather:
+    deck: Deck
+    search: GraceSearch
+    sources: MetaSources
+    folder: Path
+    now: Clock
+    refresh: bool
+    offline: bool
+    days: int
+    until: date
+
+    @property
+    def since(self) -> date:
+        return self.until - timedelta(days=self.days)
+
+    def supplement(
+        self, data: MetaData, matches: int, warn: Progress | None, *, incomplete: bool
+    ) -> MetaData:
+        peers = data.peers.data.decks if data.peers.data else ()
+        jobs: list[tuple[Site, Future[Answer[PeerLists]]]] = []
+        if self.sources.settings.peer_decks and data.peers.data is not None:
+            ordinary = [p.deck for p in peers]
+            ordinary.extend(data.peers.data.cross_posts)
+            for site in Site:
+                if site is Site.MOXFIELD and self.sources.moxfield is None:
+                    continue
+                task = partial(self._peers, site, {p.id for p in ordinary if p.site is site})
+                jobs.append((site, in_background(task, name=f"grace-{site.value}")))
+        lists = self._entries() if data.lists.data is not None else None
+        sites = [(site, job.result()) for site, job in jobs]
+        if self.offline and (lists is None or _not_fetched(lists)) and all(_not_fetched(a) for _, a in sites):
+            return data
+        failures = [(site.value, a.error) for site, a in sites if a.error]
+        failures.extend(
+            (site.value, f"skipped {a.data.skipped} unreadable decks")
+            for site, a in sites
+            if a.data and a.data.skipped
+        )
+        if lists and lists.error:
+            failures.append(("TopDeck", lists.error))
+        if warn:
+            for label, error in failures:
+                warn(f"{self.deck.short_name}: wider {label} grace search incomplete ({error})")
+        incomplete = incomplete or bool(failures)
+        entries = self._extra_entries(data, lists)
+        additions = self._extra_peers(peers, sites)
+        added = len(entries) + len(additions)
+        discovery = GraceDiscovery(self.search.minimum, matches + added, added, self.days, incomplete)
+        result = replace(data, discovery=discovery)
+        if entries and data.lists.data is not None:
+            # Widening since must not bring expired non-matches from the ordinary cache back in.
+            combined = replace(data.lists.data, known=True, entries=(*listed_entries(data), *entries))
+            result = replace(result, since=self.since, lists=replace(data.lists, data=combined))
+        if additions and data.peers.data is not None:
+            merged = replace(data.peers.data, decks=(*peers, *additions))
+            result = replace(result, peers=replace(data.peers, data=merged))
+        return result
+
+    def _extra_entries(self, data: MetaData, answer: Answer[CommanderEntries] | None) -> list[Entry]:
+        if answer is None or answer.data is None:
+            return []
+        seen = {(e.tournament.tid, e.standing) for e in listed_entries(data)}
+        return [
+            e
+            for e in answer.data.entries
+            if self.since <= e.tournament.held_on <= self.until
+            and (e.tournament.tid, e.standing) not in seen
+            and self.search.matches(c.name for c in e.cards)
+        ]
+
+    def _extra_peers(
+        self, peers: Sequence[PeerList], answers: Sequence[tuple[Site, Answer[PeerLists]]]
+    ) -> list[PeerList]:
+        seen = {p.deck.id for p in peers}
+        copies = {site: {_same_list_key(p) for p in peers if p.deck.site is site} for site in Site}
+        found: list[PeerList] = []
+        for site, answer in answers:
+            if answer.data is None:
+                continue
+            for peer in answer.data.decks:
+                key = _same_list_key(peer)
+                if peer.deck.id in seen or any(key in keys for s, keys in copies.items() if s is not site):
+                    continue
+                if peer.deck.updated_at >= _start_of(self.since) and self.search.matches(peer.cards):
+                    copies[site].add(key)
+                    seen.add(peer.deck.id)
+                    found.append(peer)
+        return found
+
+    def _entries(self) -> Answer[CommanderEntries]:
+        name = commander_name(self.deck.commanders)
+        size = self.sources.settings.min_event_size
+        item = cache_item("grace-tournaments", name, str(self.deck.id))
+
+        def fetch() -> CommanderEntries:
+            # TopDeck filters locally. Search all seats before applying the ordinary list cap.
+            entries = self.sources.tournaments.entries(
+                name,
+                since=self.since,
+                until=self.until,
+                min_event_size=size,
+                sort=EntrySort.NEW,
+                limit=sys.maxsize,
+            )
+            matching = tuple(e for e in entries or () if self.search.matches(c.name for c in e.cards))
+            return CommanderEntries(name, bool(entries), matching[:MAX_OWN_ENTRIES])
+
+        with self.sources.searches.hold(item):
+            return cached_answer(
+                item,
+                {"commander": name, "minEventSize": size, **self._request()},
+                _live(self.offline, fetch),
+                _cache(self.folder, "grace lists", _encode_entries, _decode_entries),
+                now=self.now,
+                refresh=self.refresh,
+                fresh_for=FRESH_FOR,
+                errors=_ERRORS,
+                stale=self.sources.tournaments.stale_note,
+            )
+
+    def _request(self) -> dict[str, object]:
+        return {"windowDays": self.days, "cards": sorted(self.search.keys), "minimum": self.search.minimum}
+
+    def _peers(self, site: Site, seen: set[int | str]) -> Answer[PeerLists]:
+        group = tuple(self.deck.commanders)
+        name = commander_name(group)
+        bracket = self.deck.bracket
+        limit = min(EXTRA_READS, self.sources.settings.peer_decks)
+        item = cache_item("grace", site.value, str(self.deck.id))
+        request = {
+            **self._request(),
+            "commander": name,
+            "brackets": list(brackets_to_read(bracket)),
+            "user": self.sources.user.casefold(),
+            "exclude": sorted(seen, key=str),
+            "decks": limit,
+            "pages": EXTRA_PAGES,
+        }
+
+        def fetch() -> PeerLists:
+            reads = DeckReads(self.folder / DECK_READS_FOLDER)
+            pick = partial(self.search.candidates, seen=seen, limit=limit)
+            if site is Site.MOXFIELD and self.sources.moxfield is not None:
+                result = _moxfield_peer_lists(
+                    self.sources.moxfield,
+                    self.sources,
+                    reads,
+                    group,
+                    bracket,
+                    lone_alike=False,
+                    since=self.since,
+                    now=self.now,
+                    item=item,
+                    limit=limit,
+                    max_pages=EXTRA_PAGES,
+                    pick=pick,
+                )
+            else:
+                result = _peer_lists(
+                    self.sources,
+                    reads,
+                    group,
+                    bracket,
+                    own_id=self.deck.id,
+                    since=self.since,
+                    now=self.now,
+                    item=item,
+                    limit=limit,
+                    max_pages=EXTRA_PAGES,
+                    pick=pick,
+                )
+            return replace(result, decks=tuple(p for p in result.decks if self.search.matches(p.cards)))
+
+        with self.sources.searches.hold(item):
+            return cached_answer(
+                item,
+                request,
+                _live(self.offline, fetch),
+                _peer_cache(self.folder, f"{site.value} grace decks"),
+                now=self.now,
+                refresh=self.refresh,
+                fresh_for=peer_fresh_for(item, self.now()),
+                errors=_ERRORS,
+            )
+
+
 def gather_for(
     deck: Deck,
     sources: MetaSources,
@@ -814,7 +1074,10 @@ def _prune_reads(folder: Path, since: date, *, now: Clock, offline: bool) -> Non
     if offline:
         return
     _drop_retired(folder)
-    window_start = datetime(since.year, since.month, since.day, tzinfo=UTC)
+    # A later grace search can still use the previous window's unchanged decks.
+    today = utc_today(now())
+    earliest = today - timedelta(days=_grace_days((today - since).days))
+    window_start = _start_of(earliest)
     removed = DeckReads(folder / DECK_READS_FOLDER).prune(now=now(), window_start=window_start)
     if removed:
         log.info("dropped %d cached peer decks nothing will read again", removed)
@@ -913,10 +1176,16 @@ def joined_peers(archidekt: Answer[PeerLists], moxfield: Answer[PeerLists] | Non
     first = archidekt.data.decks if archidekt.data else ()
     seen = {_same_list_key(p) for p in first}
     later = moxfield.data.decks if moxfield.data else ()
-    kept = tuple(p for p in later if _same_list_key(p) not in seen)
-    if len(kept) < len(later):
-        log.info("counted %d Moxfield decks once: Archidekt holds the same lists", len(later) - len(kept))
-    data = PeerLists((*first, *kept), sum(lists.skipped for _, lists in read), missing, stale)
+    kept = list(first)
+    copies: list[PeerDeck] = []
+    for peer in later:
+        if _same_list_key(peer) in seen:
+            copies.append(peer.deck)
+        else:
+            kept.append(peer)
+    if copies:
+        log.info("counted %d Moxfield decks once: Archidekt holds the same lists", len(copies))
+    data = PeerLists(tuple(kept), sum(lists.skipped for _, lists in read), missing, stale, tuple(copies))
     times = [a.fetched_at for a, _ in read if a.fetched_at is not None]
     states = {a.source for a, _ in read}
     if AnswerSource.STALE in states:
@@ -928,7 +1197,7 @@ def joined_peers(archidekt: Answer[PeerLists], moxfield: Answer[PeerLists] | Non
     return Answer(data, source, min(times) if times else None, error)
 
 
-def _not_fetched(answer: Answer[PeerLists]) -> bool:
+def _not_fetched[T](answer: Answer[T]) -> bool:
     """Whether a cache-only read found nothing stored for the answer."""
     return answer.data is None and answer.error == NOT_FETCHED
 
@@ -1102,6 +1371,7 @@ def _moxfield_peer_lists(
     item: str,
     limit: int,
     max_pages: int,
+    pick: Callable[[Sequence[PeerDeck]], list[PeerDeck]] | None = None,
 ) -> PeerLists:
     """As `_peer_lists` reads Archidekt; a commander Moxfield has no card for has no decks there."""
     if limit == 0:
@@ -1116,7 +1386,7 @@ def _moxfield_peer_lists(
         since=_start_of(since),
         label=item,
         max_pages=max_pages,
-        limit=limit,
+        limit=None if pick else limit,
         readable=_other_players(sources, None),
     )
     wanted = {name.casefold() for name in group}
@@ -1129,6 +1399,7 @@ def _moxfield_peer_lists(
         now=now,
         keep=lambda read: _led_by(wanted, read, lone=lone_alike),
         read_deck=partial(_read_moxfield_deck, search),
+        pick=pick,
     )
 
 
@@ -1356,6 +1627,7 @@ def _peer_lists(
     item: str,
     limit: int,
     max_pages: int,
+    pick: Callable[[Sequence[PeerDeck]], list[PeerDeck]] | None = None,
 ) -> PeerLists:
     if limit == 0:
         return PeerLists((), 0)
@@ -1365,7 +1637,7 @@ def _peer_lists(
         since=_start_of(since),
         label=item,
         max_pages=max_pages,
-        limit=limit,
+        limit=None if pick else limit,
         readable=_other_players(sources, own_id),
     )
     wanted = {name.casefold() for name in group}
@@ -1381,6 +1653,7 @@ def _peer_lists(
         own_id=own_id,
         now=now,
         keep=lambda read: _led_by(wanted, read, lone=lone_alike),
+        pick=pick,
     )
 
 
@@ -1435,6 +1708,7 @@ def _read_peers(
     now: Clock,
     keep: Callable[[DeckRead], bool],
     read_deck: Callable[[PeerDeck], DeckRead | None] | None = None,
+    pick: Callable[[Sequence[PeerDeck]], list[PeerDeck]] | None = None,
 ) -> PeerLists:
     """The most-viewed other players' decks of a search, read or cached, and filtered by keep. `read_deck`
     reads one deck, None for one that cannot be read; Archidekt's by default."""
@@ -1442,7 +1716,7 @@ def _read_peers(
     read_one = read_deck or partial(_read_archidekt_deck, sources.archidekt)
     lists: list[PeerList] = []
     skipped = 0
-    for peer in most_viewed(others, limit=limit):
+    for peer in pick(others) if pick else most_viewed(others, limit=limit):
         read = reads.load(peer, now())
         if read is None:
             read = read_one(peer)

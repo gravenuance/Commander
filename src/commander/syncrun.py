@@ -31,8 +31,9 @@ from commander.config import MetaSettings
 from commander.credentials import CredentialError, TokenStore
 from commander.deckcache import Clock
 from commander.decklocks import DeckLock
-from commander.deckprofile import ProfileError, profile_path, write_profile_template
+from commander.deckprofile import ProfileError, profile_path, read_profile, write_profile_template
 from commander.fetchpriority import FetchPriority, fetching_deck
+from commander.grace import GraceSearch
 from commander.ideas import (
     compile_ideas,
     deck_shares,
@@ -51,6 +52,7 @@ from commander.metadata import (
     MetaData,
     MetaSources,
     Progress,
+    gather_grace,
     meta_sources,
     prune_deck_reads,
     start_gather_for,
@@ -678,6 +680,8 @@ class _DeckRead:
 
     pools: AdjacentDecks
     data: MetaData
+    search: GraceSearch
+    sample: MetaData
 
 
 @dataclass(slots=True, eq=False)
@@ -773,9 +777,23 @@ def _read_deck(
             prune=False,
         )
     if tournaments is not None and stored.deck.bracket in TOURNAMENT_BRACKETS:
-        # Only TopDeck's own thread asks it for events; the lists are read from what it stored.
+        # Finish the ordinary window before deciding whether to fetch earlier events.
         wait([tournaments])
-    return _DeckRead(pools, finish())
+    data = finish()
+    search = GraceSearch.for_profile(read_profile(stored.folder))
+    sample = gather_grace(
+        stored.deck,
+        data,
+        search,
+        sources,
+        services.cache,
+        now=services.now,
+        refresh=False,
+        warn=warnings.append,
+        on_progress=phases.start,
+        on_done=phases.done,
+    )
+    return _DeckRead(pools, data, search, sample)
 
 
 def _finished(reading: list[_ReadingDeck]) -> list[_ReadingDeck]:
@@ -826,6 +844,12 @@ def _merge_deck(
             met = board_service.clear_met_counts()
             if met:
                 phase.counts_cleared[deck.short_name] = [count_text(c) for c in met]
+            # A Settings save during the search can change which extra lists qualify.
+            if (
+                current.deck.bracket == deck.bracket
+                and GraceSearch.for_profile(read_profile(current.folder)) == finished.search
+            ):
+                data = finished.sample
             shares = deck_shares(current, data, now=services.now, warn=warnings.append)
             dropped = rejudge_ideas(
                 current,

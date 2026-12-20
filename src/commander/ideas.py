@@ -43,6 +43,7 @@ from commander.carddb import CardDb, ResolvedCard, Role, Theme
 from commander.deckcache import Clock
 from commander.deckprofile import Profile, read_profile, resolve_themes
 from commander.deckthemes import merge_themes
+from commander.grace import GraceSearch
 from commander.meta import (
     MIN_PEER_LISTS,
     PEER_STAPLE_SHARE,
@@ -61,6 +62,7 @@ from commander.metadata import (
     Progress,
     TaggedDecks,
     gather_adjacent,
+    gather_grace,
 )
 from commander.models import Deck, short_commander_name
 from commander.peersearch import Site
@@ -108,15 +110,6 @@ def _best_first(ideas: list[Idea]) -> list[Idea]:
     return sorted(ideas, key=lambda idea: (-idea.score, idea.name))
 
 
-def _source_share(table: ShareTable, name: str, origin: Origin, plain: float) -> float:
-    """The card's weighted share in the origin's source; the plain share when the table holds none."""
-    found = table.of(name)
-    part: SourceShare | None = None
-    if found is not None:
-        part = found.meta if origin is Origin.META else found.archidekt
-    return part.share if part else plain
-
-
 def staple_ideas(deck: Deck, staples: Staples, since: date, table: ShareTable = NO_SHARES) -> list[Idea]:
     """The missing staples as ideas, each from the source whose weighted share of it is larger (the plain
     share when `table` holds none): "meta" for the TopDeck lists (also on a tie), else "archidekt decks".
@@ -132,16 +125,18 @@ def staple_ideas(deck: Deck, staples: Staples, since: date, table: ShareTable = 
 def _staple_idea(deck: Deck, row: CardShare, staples: Staples, since: date, table: ShareTable) -> Idea:
     lists = f"{deck.short_name} lists" if staples.basis is Basis.ALL else f"top-cut {deck.short_name} lists"
     parts: list[str] = []
-    if staples.lists:
-        parts.append(f"in {row.lists} of {staples.lists} {lists} on TopDeck since {since}")
-    if staples.peers:
-        parts.append(f"in {row.peer_lists} of {staples.peers} most-viewed recent {staples.sites} decks")
+    found = table.of(row.name)
+    meta = found.meta if found else SourceShare(row.share, row.lists, staples.lists)
+    decks = found.archidekt if found else SourceShare(row.peer_share, row.peer_lists, staples.peers)
+    if meta and meta.total:
+        parts.append(f"in {meta.count} of {meta.total} {lists} on TopDeck since {since}")
+    if decks and decks.total:
+        scope = "" if table.discovery or table.isolation else "most-viewed recent "
+        parts.append(f"in {decks.count} of {decks.total} {scope}{staples.sites} decks")
     reason = "; ".join(parts)
-    meta = _source_share(table, row.name, Origin.META, row.share)
-    decks = _source_share(table, row.name, Origin.DECKS, row.peer_share)
-    if staples.lists and (not staples.peers or meta >= decks):
-        return Idea(row.name, Origin.META, reason, meta, multiplier=row.multiplier)
-    return Idea(row.name, Origin.DECKS, reason, decks, multiplier=row.multiplier)
+    if meta and meta.total and (not decks or not decks.total or meta.share >= decks.share):
+        return Idea(row.name, Origin.META, reason, meta.share, multiplier=row.multiplier)
+    return Idea(row.name, Origin.DECKS, reason, decks.share if decks else 0.0, multiplier=row.multiplier)
 
 
 def _pooled_reason(row: CardShare, total: int, decks: str) -> str:
@@ -661,6 +656,17 @@ def compile_ideas_with_adjacent(
         warn(unread_site_warning(site, why))
     for site, why in _first_per_site(pools.stale):
         warn(stale_site_warning(site, why))
+    data = gather_grace(
+        stored.deck,
+        data,
+        GraceSearch.for_profile(read_profile(stored.folder)),
+        sources,
+        cache_root,
+        now=now,
+        refresh=refresh,
+        warn=warn,
+        on_progress=on_progress,
+    )
     return compile_ideas(stored, data, db, now=now, adjacent=pools.decks, tagged=pools.tagged)
 
 

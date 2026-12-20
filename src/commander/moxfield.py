@@ -90,7 +90,7 @@ class MoxfieldSearch:
         since: datetime,
         label: str,
         max_pages: int = MAX_SEARCH_PAGES,
-        limit: int = MAX_DECK_READS,
+        limit: int | None = MAX_DECK_READS,
         readable: Callable[[PeerDeck], bool] = lambda _: True,
     ) -> list[PeerDeck]:
         """Public Commander decks led by the card and updated at or after `since`, most viewed first per

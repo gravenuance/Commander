@@ -180,9 +180,24 @@ function graceLine(grace, limit = Infinity) {
   const rest = grace.cards.length - limit;
   const names = rest > 0 ? `${named} +${rest} more` : named;
   const isolation = grace.isolation;
-  if (isolation?.applied) return `Counting only lists with ${isolation.minimum}+ of ${names}: ${isolation.matched} of ${isolation.read} lists`;
-  const line = `Weighted toward lists with ${names}: ${grace.holding} of ${grace.lists} ${grace.holding === 1 ? "holds" : "hold"} one`;
-  return isolation ? `${line} (${isolation.note})` : line;
+  const weighted = `Weighted toward lists with ${names}: ${grace.holding} of ${grace.lists} ${grace.holding === 1 ? "holds" : "hold"} one`;
+  const line = isolation?.applied
+    ? `Counting only lists with ${isolation.minimum}+ of ${names}: ${isolation.matched} of ${isolation.read} lists`
+    : weighted + (isolation ? ` (${isolation.note})` : "");
+  return [line, discoveryLine(grace)].filter(Boolean).join(" · ");
+}
+
+function discoveryLine(grace) {
+  const discovery = grace?.discovery;
+  if (!discovery) return "";
+  const found = `${discovery.matched} ${discovery.matched === 1 ? "list" : "lists"}`;
+  const counted = `${grace.lists} ${grace.lists === 1 ? "list" : "lists"}`;
+  return [
+    `Found ${found} with ${discovery.minimum}+ grace cards in ${discovery.windowDays} days`,
+    discovery.added ? `${discovery.added} added` : "",
+    `${counted} counted`,
+    discovery.incomplete ? "Search incomplete" : "",
+  ].filter(Boolean).join(" · ");
 }
 
 // A panel that loads an answer for the open deck and draws it. `load()` drops an answer that arrives after

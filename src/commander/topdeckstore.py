@@ -15,7 +15,7 @@ from typing import cast
 
 from commander.deckcache import cache_item
 from commander.fsutil import write_text_atomic
-from commander.jsonshape import ShapeError, as_list, as_object, req_int, req_list, req_str, str_list
+from commander.jsonshape import ShapeError, as_list, as_object, opt_bool, req_int, req_list, req_str, str_list
 from commander.tournaments import DecklistCard, Entry, Tournament
 
 log = logging.getLogger(__name__)
@@ -25,6 +25,7 @@ STORE_VERSION = 2
 FOLDER = "topdeck"
 _EVENTS = "events"
 _COVERAGE = "coverage.json"
+_LAST_UNIX_SECOND = 253_402_300_799  # 9999-12-31 23:59:59 UTC
 
 
 @dataclass(slots=True, frozen=True)
@@ -33,6 +34,11 @@ class Coverage:
 
     first: int
     last: int
+    keep_history: bool = False
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.first <= self.last <= _LAST_UNIX_SECOND:
+            raise ShapeError("invalid TopDeck coverage interval")
 
 
 @dataclass(slots=True, frozen=True)
@@ -100,7 +106,9 @@ class TournamentStore:
             obj = as_object(raw, "coverage")
             if obj.get("version") != STORE_VERSION:
                 return None
-            return Coverage(req_int(obj, "first", "coverage"), req_int(obj, "last", "coverage"))
+            first = req_int(obj, "first", "coverage")
+            last = req_int(obj, "last", "coverage")
+            return Coverage(first, last, opt_bool(obj, "keepHistory", "coverage") or False)
         except FileNotFoundError:
             return None
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ShapeError) as error:
@@ -108,7 +116,12 @@ class TournamentStore:
             return None
 
     def set_coverage(self, coverage: Coverage) -> None:
-        document = {"version": STORE_VERSION, "first": coverage.first, "last": coverage.last}
+        document = {
+            "version": STORE_VERSION,
+            "first": coverage.first,
+            "last": coverage.last,
+            "keepHistory": coverage.keep_history,
+        }
         write_text_atomic(self._folder / _COVERAGE, _dump(document))
 
     def save(self, record: TournamentRecord) -> None:

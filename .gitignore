@@ -18,7 +18,13 @@ dist/
 
 # Agent instructions and worktrees, and PyInstaller output
 CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
 .claude/
+.agents/
+.codex/
+.mcp.json
 Commander.spec
 
 # Your own decks: a local-only repository of their own

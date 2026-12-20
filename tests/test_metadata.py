@@ -15,6 +15,7 @@ from commander.config import MetaSettings
 from commander.deckcache import NOT_FETCHED, AnswerSource, cache_item, request_key
 from commander.deckreads import FOLDER as DECK_READS_FOLDER
 from commander.deckreads import DeckRead, DeckReads
+from commander.grace import GraceSearch
 from commander.metadata import (
     CACHE_FOLDER,
     AdjacentDecks,
@@ -25,6 +26,7 @@ from commander.metadata import (
     gather,
     gather_adjacent,
     gather_for,
+    gather_grace,
     start_gather_for,
     start_tournament_refresh,
     window_start,
@@ -186,6 +188,206 @@ def test_the_window_runs_back_from_today_in_utc() -> None:
     assert window_start(NOW, SETTINGS) == date(2026, 8, 16)
     late_evening = datetime(2026, 10, 15, 23, 30, tzinfo=UTC).astimezone()
     assert window_start(late_evening, SETTINGS) == date(2026, 8, 16)
+
+
+def discover(rig: Rig, data: MetaData, search: GraceSearch, *, offline: bool = False) -> MetaData:
+    return gather_grace(
+        ellivere_deck(),
+        data,
+        search,
+        rig.sources(),
+        rig.cache,
+        now=lambda: rig.now,
+        refresh=False,
+        offline=offline,
+    )
+
+
+def test_sparse_grace_adds_only_verified_matches_and_keeps_the_ordinary_cache(rig: Rig) -> None:
+    rig.settings = replace(SETTINGS, window_days=90, peer_decks=0)
+    rig.topdeck.events = [
+        topdeck_event("new", "2026-10-10T00:00:00Z", 64, 8, [(1, [ELLIVERE], ["A", "B"])]),
+        topdeck_event(
+            "old",
+            "2026-04-18T00:00:00Z",
+            64,
+            8,
+            [
+                (1, [ELLIVERE], ["A // Back", "B"]),
+                (2, [ELLIVERE], ["A"]),
+                (3, [MAGDA], ["A", "B"]),
+                (4, [ELLIVERE], ["C"]),
+            ],
+        ),
+        topdeck_event("expired", "2026-04-17T00:00:00Z", 64, 8, [(1, [ELLIVERE], ["A", "B"])]),
+    ]
+    base = rig.gather()
+    search = GraceSearch(frozenset({"a", "b"}), 2)
+    result = discover(rig, base, search)
+    assert result.discovery is not None
+    assert (result.discovery.matched, result.discovery.added, result.discovery.window_days) == (2, 1, 180)
+    assert result.since == date(2026, 4, 18)
+    assert result.lists.data is not None
+    assert [e.tournament.tid for e in result.lists.data.entries] == ["new", "old"]
+    sent = len(rig.topdeck.requests)
+    assert discover(rig, base, search, offline=True).lists.data == result.lists.data
+    assert rig.gather().lists.data == base.lists.data
+    assert len(rig.topdeck.requests) == sent
+    assert not rig.archidekt.requests
+
+
+def test_ten_related_lists_need_no_extra_search_and_an_empty_profile_does_nothing(rig: Rig) -> None:
+    rig.topdeck.events = [
+        topdeck_event(
+            "enough", "2026-10-10T00:00:00Z", 64, 8, [(n, [ELLIVERE], ["A", "B"]) for n in range(1, 11)]
+        ),
+    ]
+    base = rig.gather()
+    rig.topdeck.requests.clear()
+    rig.archidekt.requests.clear()
+    assert discover(rig, base, GraceSearch(frozenset(), 0)) is base
+    result = discover(rig, base, GraceSearch(frozenset({"a", "b"}), 2))
+    assert result.discovery is not None
+    assert result.discovery.matched == 10
+    assert result.since == base.since
+    assert not rig.topdeck.requests
+    assert not rig.archidekt.requests
+
+
+def test_grace_prioritises_titles_below_the_view_floor_but_checks_the_actual_cards(rig: Rig) -> None:
+    rig.settings = replace(SETTINGS, peer_decks=1)
+    page = popular_page(5, mine=1)
+    rig.archidekt.page = page
+    for row in page["results"][2:]:
+        row.update(viewCount=12, updatedAt="2026-07-12T00:00:00Z")
+    page["results"][4]["name"] = "Battered Golem combo"
+    base = rig.gather()
+    assert rig.archidekt.deck_reads == [30_000_001]
+    search = GraceSearch(frozenset({"battered golem"}), 1)
+    result = discover(rig, base, search)
+    assert rig.archidekt.deck_reads == [30_000_001, 30_000_004]
+    assert result.peers.data
+    assert len(result.peers.data.decks) == 2
+    assert result.discovery
+    assert result.discovery.added == 1
+    other = GraceSearch(frozenset({"battered golem", "not present"}), 2)
+    assert discover(rig, base, other, offline=True).peers == base.peers
+    assert discover(rig, base, other).peers == base.peers
+    assert len(rig.archidekt.deck_reads) == 2
+
+
+def test_grace_checks_the_second_page_even_when_the_top_decks_are_already_known(rig: Rig) -> None:
+    fake = moxfield_rig(rig)
+    rig.settings = replace(SETTINGS, peer_decks=1)
+    popular = [moxfield_row(f"popular-{i}", 4000 - i, IN_WINDOW, 5) for i in range(12)]
+    older = moxfield_row("target", 10, "2026-07-14T10:00:00Z", 5)
+    older["name"] = "Protean Hulk combo"
+    fake.pages["C1"] = [moxfield_page(popular, 1, 2), moxfield_page([older], 2, 2)]
+    fake.decks["popular-0"] = moxfield_deck("popular-0", [ELLIVERE], {"Forest": 1})
+    fake.decks["target"] = moxfield_deck("target", [ELLIVERE], {"Protean Hulk": 1})
+    base = rig.gather()
+    search = GraceSearch(frozenset({"protean hulk"}), 1)
+    result = discover(rig, base, search)
+    assert result.discovery
+    assert result.discovery.added == 1
+    assert deck_reads(fake) == ["/v3/decks/all/popular-0", "/v3/decks/all/target"]
+    # A later ordinary run must leave the older deck read usable after the search cache expires.
+    rig.now += timedelta(days=4)
+    refreshed = discover(rig, rig.gather(), search)
+    assert refreshed.discovery == result.discovery
+    assert len(deck_reads(fake)) == 2
+
+
+def test_an_ordinary_cross_post_does_not_use_the_only_extra_grace_read(rig: Rig) -> None:
+    rig.settings = replace(SETTINGS, peer_decks=1)
+    rig.archidekt.page = popular_page(1)
+    fake = moxfield_rig(rig)
+    fake.pages["C1"] = [
+        moxfield_page([moxfield_row("copy", 5000, IN_WINDOW), moxfield_row("other", 900, IN_WINDOW)])
+    ]
+    fake.decks["copy"] = moxfield_deck(
+        "copy", [ELLIVERE], {"Battered Golem": 1, "Mountain": 6, "Disruptor Flute": 1}
+    )
+    fake.decks["other"] = moxfield_deck("other", [ELLIVERE], {"Battered Golem": 1})
+    base = rig.gather()
+    assert base.peers.data
+    assert len(base.peers.data.decks) == 1
+    result = discover(rig, base, GraceSearch(frozenset({"battered golem"}), 1))
+    assert result.peers.data
+    assert [p.deck.id for p in result.peers.data.decks] == [30_000_000, "other"]
+
+
+def test_grace_replaces_a_candidate_promoted_into_the_ordinary_pool(rig: Rig) -> None:
+    rig.settings = replace(SETTINGS, peer_decks=1)
+    page = popular_page(3)
+    rig.archidekt.page = page
+    search = GraceSearch(frozenset({"battered golem"}), 1)
+    first = discover(rig, rig.gather(), search)
+    assert first.discovery
+    assert first.discovery.added == 1
+    page["results"].pop(0)
+    second = discover(rig, rig.gather(refresh=True), search)
+    assert second.discovery
+    assert second.discovery.added == 1
+    assert rig.archidekt.deck_reads == [30_000_000, 30_000_001, 30_000_002]
+
+
+def test_expired_peer_answers_survive_a_refused_grace_refresh(rig: Rig) -> None:
+    rig.settings = replace(SETTINGS, peer_decks=1)
+    rig.archidekt.page = popular_page(4)
+    search = GraceSearch(frozenset({"battered golem"}), 1)
+    base = rig.gather()
+    fresh = discover(rig, base, search)
+    rig.now += timedelta(days=4)
+    rig.archidekt.status = 503
+    stale = discover(rig, base, search)
+    assert stale.peers == fresh.peers
+    assert stale.discovery
+    assert stale.discovery.incomplete
+    assert stale.discovery.added == 1
+
+
+def test_offline_grace_keeps_yesterdays_matches_even_when_every_answer_is_stale(rig: Rig) -> None:
+    rig.settings = replace(SETTINGS, peer_decks=0)
+    rig.topdeck.events = [
+        topdeck_event("older", "2026-07-14T00:00:00Z", 64, 8, [(1, [ELLIVERE], ["A"])]),
+    ]
+    base = rig.gather()
+    search = GraceSearch(frozenset({"a"}), 1)
+    fresh = discover(rig, base, search)
+    rig.now += timedelta(hours=25)
+    stale = discover(rig, base, search, offline=True)
+    assert stale.lists == fresh.lists
+    assert stale.discovery
+    assert stale.discovery.incomplete
+
+
+def test_grace_warns_about_skipped_candidates_and_marks_a_missing_ordinary_source(rig: Rig) -> None:
+    rig.settings = replace(SETTINGS, peer_decks=1)
+    rig.archidekt.page = popular_page(2)
+    rig.topdeck.status = 503
+    base = rig.gather()
+    search = GraceSearch(frozenset({"battered golem"}), 1)
+    rig.archidekt.broken.add(30_000_001)
+    warnings: list[str] = []
+    result = gather_grace(
+        ellivere_deck(),
+        base,
+        search,
+        rig.sources(),
+        rig.cache,
+        now=lambda: rig.now,
+        refresh=False,
+        warn=warnings.append,
+    )
+    assert any("Archidekt" in message and "skipped" in message for message in warnings)
+    assert result.discovery
+    assert result.discovery.incomplete
+    rig.archidekt.broken.clear()
+    rig.now += timedelta(days=4)
+    again = discover(rig, base, search)
+    assert again.discovery
+    assert again.discovery.incomplete
 
 
 def test_gathers_the_commander_lists_the_meta_and_archidekt_decks(rig: Rig) -> None:
@@ -409,7 +611,7 @@ def plant(rig: Rig, deck_id: int, *, updated_days_ago: int, unused_days: int) ->
 
 def test_a_gather_prunes_decks_unused_for_a_month_or_out_of_the_window_and_keeps_the_rest(rig: Rig) -> None:
     unused = plant(rig, 101, updated_days_ago=5, unused_days=31)
-    out_of_window = plant(rig, 102, updated_days_ago=61, unused_days=2)
+    out_of_window = plant(rig, 102, updated_days_ago=121, unused_days=2)
     recent = plant(rig, 103, updated_days_ago=5, unused_days=29)
     rig.gather()
     assert (unused.exists(), out_of_window.exists(), recent.exists()) == (False, False, True)

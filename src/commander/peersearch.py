@@ -168,18 +168,19 @@ def descend(
     site: Site,
     label: str,
     max_pages: int,
-    limit: int,
+    limit: int | None,
     readable: Callable[[PeerDeck], bool],
 ) -> list[PeerDeck]:
     """The decks updated at or after `since` that the cursors' listings show, read down the view floors
     together: to the first floor that MIN_DECKS of the decks found reach, and never below the last, so a
     deck under it is never listed. Each listing pages at most `max_pages` pages, and stops earlier once
     `most_viewed(..., limit=limit)` over the `readable` decks cannot change (`Cursor.settled`), so the decks
-    to read are the same as from the full descent (ADR 0050). `label` names the search in the log."""
+    to read are the same as from the full descent (ADR 0050). With no popularity limit, inspect every page
+    up to the cap because even the last title can match a grace card."""
     found: dict[int | str, PeerDeck] = {}
     pages = 0
     cut_short = False
-    for floor in VIEW_FLOORS:
+    for floor in VIEW_FLOORS if limit is not None else (0,):
         for cursor in cursors:
             while (request := cursor.pending(floor)) is not None:
                 if cursor.pages == max_pages:
@@ -190,7 +191,9 @@ def descend(
                 page, cursor.next = read_page(request)
                 cursor.lowest = min((deck.views for deck in page), default=0)
                 found.update((deck.id, deck) for deck in page if deck.updated_at >= since)
-                if cursor.settled([d for d in found.values() if readable(d)], floor, limit):
+                if limit is not None and cursor.settled(
+                    [d for d in found.values() if readable(d)], floor, limit
+                ):
                     break
         if reaches_floor(found.values(), floor):
             break

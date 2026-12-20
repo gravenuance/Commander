@@ -9,7 +9,6 @@ from commander.metadata import PeerList
 from commander.peersearch import PeerDeck
 from commander.weightedshare import (
     IDEA_LOWER_BOUND,
-    MAX_GRACE,
     MIN_ISOLATED_LISTS,
     MIN_SIZE_FACTOR,
     Isolation,
@@ -285,13 +284,12 @@ def test_grace_cards_multiply_and_the_product_is_capped() -> None:
     assert share_of(table, "Rings of Brighthearth").share == pytest.approx(0.8)
     assert share_of(table, "Mind Stone").share == pytest.approx(0.1)
     assert table.graced == 2
-    # 5 x 4 = 20 would be, but a list never weighs more than MAX_GRACE: 10, 4, 1, 1 over a mean of 4.
-    assert MAX_GRACE == 10.0
+    # Two distinct matches can weigh up to 20, giving 20, 10, 1, 1 over a mean of 8.
     capped = weighted_shares(
-        meta_data([], decks), now=lambda: NOW, grace={"basalt monolith": 5.0, "rings of brighthearth": 4.0}
+        meta_data([], decks), now=lambda: NOW, grace={"basalt monolith": 10.0, "rings of brighthearth": 10.0}
     )
     assert share_of(capped, "Basalt Monolith").share == pytest.approx(0.625)
-    assert share_of(capped, "Rings of Brighthearth").share == pytest.approx(0.875)
+    assert share_of(capped, "Rings of Brighthearth").share == pytest.approx(0.9375)
 
 
 def test_the_factor_of_a_list_is_the_product_of_its_grace_cards_up_to_the_cap() -> None:
@@ -300,8 +298,25 @@ def test_the_factor_of_a_list_is_the_product_of_its_grace_cards_up_to_the_cap() 
     assert grace_factor(frozenset({"x"}), grace) == 1.0
     assert grace_factor(frozenset({"a", "x"}), grace) == 2.0
     assert grace_factor(frozenset({"a", "b"}), grace) == 6.0
-    assert grace_factor(frozenset({"a", "b", "c"}), grace) == MAX_GRACE
+    assert grace_factor(frozenset({"a", "b", "c"}), grace) == 24.0
     assert graced_count([frozenset({"a"}), frozenset({"x"}), frozenset({"b", "c"})], grace) == 2
+
+
+@pytest.mark.parametrize(
+    ("held", "factor"),
+    [
+        (("a", "a", "x"), 10.0),
+        (("a", "a", "b"), 20.0),
+        (("a", "b", "c"), 30.0),
+        (("a", "b", "c", "d"), 40.0),
+        (("a", "b", "c", "d", "e"), 40.0),
+    ],
+)
+def test_distinct_grace_matches_raise_the_cap_from_ten_to_at_most_forty(
+    held: tuple[str, ...], factor: float
+) -> None:
+    grace: dict[str, float] = dict.fromkeys(("a", "b", "c", "d", "e"), 10.0)
+    assert grace_factor(held, grace) == factor
 
 
 def test_grace_names_match_by_card_key_so_case_and_the_front_face_do_not_matter() -> None:

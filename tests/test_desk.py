@@ -1818,6 +1818,36 @@ def test_the_view_says_whether_isolating_applied_or_fell_back_to_the_soft_weight
     }
 
 
+def test_new_grace_cache_reaches_the_open_desk_and_ideas_but_not_meta(
+    settings: DeskSettings, fake: FakeArchidekt
+) -> None:
+    older = [(i, [MAGDA], ["Arcane Signet", "Mind Stone", "High-Speed Hoverbike"]) for i in range(1, 7)]
+    fake.topdeck.events = [*magda_events(), topdeck_event("grace-only", "2026-07-10T10:00:00Z", 64, 8, older)]
+    fetch_meta(settings, fake)
+    profile_file(settings).write_text(
+        '[grace]\n"Arcane Signet" = 10\n"Mind Stone" = 10\n[isolate]\ngrace_cards = 2\n',
+        encoding="utf-8",
+    )
+    desk, clients = counting_desk(settings, fake)
+    before = desk.meta(DECK)
+    assert cast("Json", desk.deck(DECK)["grace"])["lists"] == 6
+    fetch_meta(settings, fake)
+    view = desk.deck(DECK)
+    grace = cast("Json", view["grace"])
+    assert grace["discovery"] == {
+        "minimum": 2,
+        "matched": 6,
+        "added": 6,
+        "windowDays": 120,
+        "incomplete": False,
+    }
+    assert grace["isolation"] == {"minimum": 2, "matched": 6, "read": 12, "applied": True, "note": None}
+    idea = next(c for c in items(view, "cards") if c["name"] == "High-Speed Hoverbike")
+    assert cast("Json", idea["share"])["label"] == "100%"
+    assert desk.meta(DECK) == before
+    assert not clients
+
+
 def test_the_meta_breakdown_ignores_the_decks_grace_cards(
     desk: Desk, settings: DeskSettings, fake: FakeArchidekt
 ) -> None:

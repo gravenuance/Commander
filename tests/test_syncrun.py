@@ -50,7 +50,7 @@ from commander.scryfall import CardRefresh, RefreshStatus
 from commander.store import LABELS_FILE, StoredDeck, Workspace
 from commander.sync import SyncResult
 from commander.syncrun import CardState, SyncOptions, SyncOutcome, SyncServices, run_sync
-from conftest import REFRESH_TOKEN, FakeArchidekt, Json, MemoryTokenStore, put_on_sideboard
+from conftest import REFRESH_TOKEN, FakeArchidekt, Json, MemoryTokenStore, put_on_sideboard, topdeck_event
 from test_cli_apply import run
 from test_meta import entry, meta_data, peer
 from test_metadata import MAGDA, Rig
@@ -198,7 +198,11 @@ def stub_meta(
     def no_pools(*_: object, **__: object) -> AdjacentDecks:
         return AdjacentDecks((), ())
 
+    def no_extra(_deck: Deck, data: MetaData, *_: object, **__: object) -> MetaData:
+        return data
+
     monkeypatch.setattr(syncrun, "meta_sources", sources)
+    monkeypatch.setattr(syncrun, "gather_grace", no_extra)
     monkeypatch.setattr(syncrun, "start_tournament_refresh", no_refresh)
     stub_gather(monkeypatch, gather)
     monkeypatch.setattr(syncrun, "gather_idea_pools", no_pools)
@@ -1385,6 +1389,37 @@ def test_a_sync_turns_down_a_compiled_idea_that_no_longer_passes_and_reports_it(
         Status.REJECTED,
         Status.OPEN,
     )
+
+
+def test_sync_finds_a_new_idea_only_in_older_lists_with_two_grace_cards(
+    tmp_path: Path, raw_deck: Json, card_db_file: Path
+) -> None:
+    fake, stored = populated(tmp_path, raw_deck, card_db_file)
+    (stored.folder / "profile.toml").write_text(
+        '[grace]\n"Mind Stone" = 10\n"Arcane Signet" = 10\n', encoding="utf-8"
+    )
+    matching = [(i, [MAGDA], ["Arcane Signet", "Mind Stone", "High-Speed Hoverbike"]) for i in range(1, 9)]
+    fake.topdeck.events = [
+        topdeck_event("grace-only", "2026-07-10T10:00:00Z", 64, 8, matching),
+        topdeck_event("unrelated", "2026-07-11T10:00:00Z", 64, 8, [(1, [MAGDA], ["Mind Stone"])]),
+    ]
+
+    def unpaced(_: float) -> Pacer:
+        return Pacer(0)
+
+    steps: list[str] = []
+    outcome = run_sync(
+        replace(services(tmp_path, fake), pacer_factory=unpaced),
+        Workspace(tmp_path / "decks"),
+        "TESTER",
+        MetaSettings(peer_decks=0),
+        SyncOptions(cards=False),
+        on_progress=steps.append,
+    )
+    assert any("looking for grace cards" in step for step in steps), outcome.warnings
+    idea = read_board(stored.folder).find("High-Speed Hoverbike")
+    assert idea is not None, outcome.warnings
+    assert idea.origin is Origin.META
 
 
 def test_a_sync_warns_when_too_few_lists_hold_the_grace_cards_to_isolate_on_them(

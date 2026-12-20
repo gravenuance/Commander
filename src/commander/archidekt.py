@@ -211,7 +211,7 @@ class ArchidektSearch:
         label: str,
         tag: str | None = None,
         max_pages: int = MAX_SEARCH_PAGES,
-        limit: int = MAX_DECK_READS,
+        limit: int | None = MAX_DECK_READS,
         readable: Callable[[PeerDeck], bool] = lambda _: True,
     ) -> list[PeerDeck]:
         """Commander decks led by `commander` (full name; None for any commander) and updated at or after

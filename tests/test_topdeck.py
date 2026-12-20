@@ -214,13 +214,80 @@ def test_an_event_that_finished_after_the_last_run_arrives_with_its_decks(tmp_pa
     )
 
 
-def test_a_wider_window_than_the_stored_one_is_fetched_whole(tmp_path: Path) -> None:
+def test_widening_a_window_fetches_only_the_missing_weeks(tmp_path: Path) -> None:
     fake = FakeTopdeck()
     ask(client_for(fake, tmp_path), since=date(2026, 9, 1))
     fake.requests.clear()
     found = ask(client_for(fake, tmp_path), since=date(2026, 7, 1))
     assert (found[-1][0], len(found)) == (date(2026, 7, 19), 4)
-    assert fake.requests[0]["start"] == stamp(2026, 7, 1)
+    starts = [r["start"] for r in fake.requests]
+    ends = [r["end"] for r in fake.requests]
+    assert len(starts) == 9
+    assert starts[-1] == stamp(2026, 7, 1)
+    assert ends[0] == stamp(2026, 8, 31, last_second=True)
+    assert starts[:-1] == [end + 1 for end in ends[1:]]
+
+
+def test_a_failed_backfill_resumes_at_the_last_saved_week(tmp_path: Path) -> None:
+    fake = FakeTopdeck()
+    normal = ask(client_for(fake, tmp_path), since=date(2026, 9, 1))
+    fake.requests.clear()
+    fake.queued = [httpx.Response(200, json=[]), httpx.Response(503)]
+    client = client_for(fake, tmp_path)
+    assert ask(client, since=date(2026, 7, 1)) == normal
+    note = client.stale_note()
+    assert note is not None
+    assert "503" in note.reason
+    assert ask(client, since=date(2026, 9, 1)) == normal
+    assert client.stale_note() is None
+    assert len(fake.requests) == 2
+    fake.requests.clear()
+
+    assert ask(client_for(fake, tmp_path), since=date(2026, 7, 1))[-1][0] == date(2026, 7, 19)
+    assert len(fake.requests) == 8
+    assert fake.requests[0]["end"] == stamp(2026, 8, 24, last_second=True)
+
+
+def test_a_daily_refresh_keeps_the_backfill_until_it_ages_out(tmp_path: Path) -> None:
+    fake = FakeTopdeck()
+    fake.events.extend(
+        [
+            topdeck_event("oldest", "2026-04-18T10:00:00+00:00", 64, 8, [(2, [ELLIVERE], ["Sol Ring"])]),
+            topdeck_event("old", "2026-04-19T10:00:00+00:00", 64, 8, [(2, [ELLIVERE], ["Sol Ring"])]),
+        ]
+    )
+    client = client_for(fake, tmp_path)
+    ask(client)
+    assert ask(client, since=date(2026, 4, 18))[-1] == (date(2026, 4, 18), 2)
+    assert len(list((tmp_path / FOLDER / "events").glob("*.json"))) == 8
+    fake.requests.clear()
+
+    tomorrow = client_for(fake, tmp_path)
+    assert len(ask(tomorrow, since=date(2026, 8, 17), until=date(2026, 10, 16))) == 2
+    assert len(list((tmp_path / FOLDER / "events").glob("*.json"))) == 7
+    assert ask(tomorrow, since=date(2026, 4, 19), until=date(2026, 10, 16))[-1] == (date(2026, 4, 19), 2)
+    assert [(r["start"], r["end"]) for r in fake.requests] == [
+        (stamp(2026, 10, 13), stamp(2026, 10, 16, last_second=True))
+    ]
+
+
+def test_recent_and_wider_windows_reuse_the_same_loaded_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = client_for(FakeTopdeck(), tmp_path)
+    wide = ask(client, since=date(2026, 7, 1))
+    read_text = Path.read_text
+    reads: list[str] = []
+
+    def counting_read(path: Path, *args: Any, **kwargs: Any) -> str:  # noqa: ANN401 — passed through
+        if path.parent.name == "events":
+            reads.append(path.name)
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting_read)
+    assert ask(client) == wide[:-1]
+    assert ask(client, since=date(2026, 7, 1)) == wide
+    assert reads == []
 
 
 def test_events_older_than_the_window_are_dropped_from_the_folder(tmp_path: Path) -> None:
