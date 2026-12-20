@@ -2,7 +2,11 @@
 
 ## Unreleased
 
+## 1.13.0 - 2026-12-20
+
 ### Changed
+- Grace cards now help find additional lists during sync. Lists matching several cards can count up to
+  40 times as much. Settings and the share breakdown show how many lists matched, were added and counted.
 - Brackets follow the official update of 2026-12-14 (ADR 0072): a two-card combo that wins or a fast-mana game
   changer needs bracket 4; more than three fast-mana or six game changers, or mass land denial, need bracket 5.
   A combo of your commander and one card counts as a two-card combo when it wins, and a single extra-turn card
