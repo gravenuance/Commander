@@ -19,6 +19,7 @@ from commander.weightedshare import (
     event_weight,
     grace_factor,
     graced_count,
+    idea_shares,
     list_age_days,
     placement_weight,
     recency_weight,
@@ -454,6 +455,46 @@ def test_no_isolate_setting_gives_the_same_table_with_no_isolation() -> None:
     assert plain.isolation is None
     assert weighted_shares(data, now=lambda: NOW, grace=grace, isolate=None) == plain
     assert weighted_shares(None, now=lambda: NOW, isolate=2).isolation is None
+
+
+def test_idea_lift_compares_raw_counts_in_matching_and_other_lists() -> None:
+    grace = {"basalt monolith": 3.0, "rings of brighthearth": 2.0}
+    lists = [entry(1, 16, 4, ["Basalt Monolith", "Rings of Brighthearth"]) for _ in range(2)]
+    lists += [entry(16, 16, 4, ["Basalt Monolith", "Rings of Brighthearth", "Fury"])]
+    lists += [entry(1, 16, 4, ["Fury", "Mind Stone", "Mind Stone"])]
+    decks = [
+        peer_at(1, ["Basalt Monolith", "Rings of Brighthearth", "Fury"]),
+        peer_at(2, ["Basalt Monolith", "Rings of Brighthearth"]),
+        peer_at(3, ["Basalt Monolith"]),
+    ]
+    data = meta_data(lists, decks)
+    table = idea_shares(data, now=lambda: NOW, grace=grace, isolate=None)
+    assert table.isolation == Isolation(minimum=2, matched=5, read=7, applied=True)
+    fury = share_of(table, "Fury")
+    assert (fury.count, fury.total) == (2, 5)
+    assert fury.share == pytest.approx(12 / 55)
+    assert fury.other == SourceShare(0.5, 1, 2)
+    assert fury.lift == pytest.approx(-0.1)
+    assert share_of(table, "Basalt Monolith").lift == pytest.approx(0.5)
+    stone = share_of(table, "Mind Stone")
+    assert (stone.count, stone.total, stone.lift) == (0, 5, -0.5)
+    assert stone.other == SourceShare(0.5, 1, 2)
+    missing = share_of(table, "Sol Ring")
+    assert missing.other == SourceShare(0.0, 0, 2)
+    assert missing.lift == 0.0
+    assert share_of(weighted_shares(data, now=lambda: NOW, grace=grace, isolate=2), "Fury").other is None
+
+
+def test_idea_lift_needs_a_group_of_other_lists() -> None:
+    grace = {"basalt monolith": 3.0}
+    data = meta_data([], [peer_at(i, ["Basalt Monolith"]) for i in range(5)])
+    table = idea_shares(data, now=lambda: NOW, grace=grace, isolate=None)
+    assert table.isolation == Isolation(minimum=1, matched=5, read=5, applied=True)
+    assert share_of(table, "Basalt Monolith").other is None
+    assert share_of(table, "Basalt Monolith").lift is None
+    assert idea_shares(data, now=lambda: NOW, grace={}, isolate=None) == weighted_shares(
+        data, now=lambda: NOW
+    )
 
 
 def test_a_card_is_an_idea_from_a_lower_bound_of_30_percent() -> None:

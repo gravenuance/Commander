@@ -15,12 +15,13 @@ function considering(cards) {
 
 // Your cards, then Claude's, then meta ideas, then the deck's own commander's peer decks, then alike
 // commanders', then tagged decks', then everything else. Within each group, cards over the deck's budget
-// (ADR 0025) go last; then the largest share the pill shows first.
+// (ADR 0025) go last. With a comparison, rank the commander's sources together by excess prevalence.
 const ORIGIN_RANK = ["meta", "archidekt decks", "adjacent decks", "tagged decks"];
 
 function suggestionGroup(card) {
   if (card.source === "you") return 0;
   if (card.source === "claude") return 1;
+  if (card.share?.lift != null && card.origin === "archidekt decks") return 2;
   const rank = ORIGIN_RANK.indexOf(card.origin);
   return rank < 0 ? 2 + ORIGIN_RANK.length : 2 + rank;
 }
@@ -80,6 +81,7 @@ function sortSuggestions(cards) {
   return [...cards].sort((a, b) =>
     suggestionGroup(a) - suggestionGroup(b)
     || (a.withinBudget === false) - (b.withinBudget === false)
+    || (b.share?.lift ?? 0) - (a.share?.lift ?? 0)
     || pillShare(b).value - pillShare(a).value);
 }
 
@@ -89,6 +91,9 @@ function uncut(cards) {
 }
 
 function renderConsidering(cards) {
+  const status = $("considering-grace");
+  status.textContent = ideaSampleLine(state.view?.ideaGrace);
+  status.hidden = !status.textContent;
   const shown = considering(cards);
   const waiting = uncut(cards);
   const live = new Set([...shown, ...waiting].map((c) => c.id));
@@ -191,7 +196,7 @@ async function clearRejected() {
 }
 
 function tileFor(card) {
-  const key = JSON.stringify([card, state.view?.grace]);
+  const key = JSON.stringify([card, state.view?.ideaGrace ?? state.view?.grace]);
   const known = state.tiles.get(card.id);
   if (known && known.key === key) return known.node;
   const node = buildTile(card);
@@ -410,11 +415,14 @@ function sharePill(card) {
 
 function sharePopover(card, popId) {
   const rows = shareRows(card);
-  const grace = card.share ? graceLine(state.view?.grace) : "";
+  const grace = card.share ? graceLine(state.view?.ideaGrace ?? state.view?.grace) : "";
+  const other = card.share?.other;
   return el("div", { class: "share-pop", id: popId, role: "group", "aria-label": `${card.name}: share breakdown`, hidden: true },
     card.share
       ? el("p", { class: "share-total", text: `Combined ${card.share.label} · ${card.share.count} of ${card.share.total}` })
       : null,
+    other ? el("p", { class: "muted share-comparison",
+      text: `${card.share.count} of ${card.share.total} matching lists · ${other.count} of ${other.total} other ${other.total === 1 ? "list" : "lists"}` }) : null,
     grace ? el("p", { class: "muted share-grace", text: grace }) : null,
     card.origin ? null : el("p", { class: "muted", text: `Added by ${card.source}` }),
     rows.length ? el("ul", { class: "share-rows" }, ...rows.map((row) => shareRow(card, row))) : null);

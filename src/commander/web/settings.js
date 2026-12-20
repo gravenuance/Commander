@@ -35,9 +35,9 @@ async function openSettings() {
     $("settings-isolate").value = settingsState.isolate === null ? "" : String(settingsState.isolate);
     $("settings-deck").textContent = $("deck-short").textContent;
     const summary = $("settings-grace-summary");
-    const last = state.view?.id === deck && answer.grace.length ? discoveryLine(state.view.grace) : "";
-    summary.textContent = last;
-    summary.hidden = !last;
+    const view = state.view?.id === deck && answer.grace.length ? state.view : null;
+    summary.textContent = [discoveryLine(view?.grace), ideaSampleLine(view?.ideaGrace)].filter(Boolean).join(" · ");
+    summary.hidden = !summary.textContent;
     $("settings-error").hidden = true;
     renderSettings();
     renderGrace();

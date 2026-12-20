@@ -140,6 +140,7 @@ from commander.weightedshare import (
     ShareTable,
     SourceShare,
     WeightedShare,
+    idea_shares,
     share_label,
     share_tip,
     weighted_shares,
@@ -358,6 +359,7 @@ class _Sample:
     supplemental: FilesRead
     data: MetaData | None
     shares: ShareTable
+    ideas: ShareTable
 
 
 @dataclass(slots=True, frozen=True)
@@ -1009,7 +1011,7 @@ class Desk:
             counts = deck_counts(main, rules)
             images = card_images(db, infos.values())
             budget = resolved_budget(playing.bracket, main, profile.max_card_cents)
-            shares = self._shares(stored)
+            sample = self._sample(stored)
             held = held_keys(stored.deck, db)
             today = local_day(self._now())
             cards = [
@@ -1025,7 +1027,7 @@ class Desk:
                     "withinBudget": None
                     if budget.working is None
                     else budget.within(info.cheapest_cents if (info := infos.get(card.oracle_id)) else None),
-                    "share": _share_json(shares.of(card.name)),
+                    "share": _share_json(sample.ideas.of(card.name)),
                     "targets": [
                         _target_json(t)
                         for t in targets_for(card, infos.get(card.oracle_id), main, rules, counts)
@@ -1041,7 +1043,7 @@ class Desk:
                 board,
                 db,
                 colours=dict(account or ()),
-                share=lambda name: _share_json(shares.of(name)),
+                share=lambda name: _share_json(sample.shares.of(name)),
             )
         activity = read_recent_activity(stored.folder, ACTIVITY_SHOWN)
         # The first deck view is the first thing the user waits for; the rest of the decks come after it.
@@ -1058,7 +1060,8 @@ class Desk:
             "effectiveBracket": playing.bracket,
             "commanders": list(stored.deck.commanders),
             "archetype": profile.archetype,
-            "grace": _grace_json(profile, shares),
+            "grace": _grace_json(profile, sample.shares),
+            "ideaGrace": _grace_json(profile, sample.ideas) if profile.grace else None,
             "leanings": [leaning_json(leaning) for leaning in rules.leanings],
             "tags": list(stored.deck.tags or ()),
             "identity": identity,
@@ -1149,7 +1152,7 @@ class Desk:
         with self._db() as db:
             main = db.resolve(stored.deck.main_cards)
             self._deck_rules(stored, main, profile, db)
-            self._shares(stored)
+            self._sample(stored)
             if self._traffic.wait_idle(self._stop_warming) and not self._cards_may_change():
                 self._fitting_previews(stored, main, profile, db)
 
@@ -1625,7 +1628,9 @@ class Desk:
             stored = self._stored(deck_id)
             board_card = read_board(stored.folder).find(card_id)
             found = (
-                self._shares(stored).of(board_card.name) if status is Status.REJECTED and board_card else None
+                self._sample(stored).ideas.of(board_card.name)
+                if status is Status.REJECTED and board_card
+                else None
             )
             share = found.share if found is not None else None
             with self._service(deck_id, "decide") as service:
@@ -1841,11 +1846,8 @@ class Desk:
             return None
         with self._db() as db:
             sample = self._sample(stored)
-            labels = idea_labels(stored.deck, sample.data, db, sample.shares, [card])
+            labels = idea_labels(stored.deck, sample.data, db, sample.ideas, [card])
         return labels.get(card.id)
-
-    def _shares(self, stored: StoredDeck) -> ShareTable:
-        return self._sample(stored).shares
 
     def _sample(self, stored: StoredDeck) -> _Sample:
         """Each card's weighted share of the lists other players run with the deck's commander, from cached
@@ -1875,8 +1877,10 @@ class Desk:
                         refresh=False,
                         offline=True,
                     )
-        table = weighted_shares(data, now=self._now, grace=profile.grace_by_key(), isolate=profile.isolate)
-        sample = _Sample(stamp, reads.taken(), data, table)
+        grace = profile.grace_by_key()
+        table = weighted_shares(data, now=self._now, grace=grace, isolate=profile.isolate)
+        ideas = idea_shares(data, now=self._now, grace=grace, isolate=profile.isolate) if grace else table
+        sample = _Sample(stamp, reads.taken(), data, table, ideas)
         self._tables[deck.id] = sample
         return sample
 
@@ -2207,6 +2211,7 @@ def _share_json(share: WeightedShare | None) -> Json | None:
         return None
     return {
         **_source_json(share),
+        **({"other": _source_json(share.other), "lift": share.lift} if share.other else {}),
         "label": share_label(share),
         "tip": share_tip(share),
         "meta": _source_json(share.meta) if share.meta else None,

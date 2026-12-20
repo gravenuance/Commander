@@ -1364,29 +1364,97 @@ def test_the_decks_grace_cards_decide_which_idea_a_source_keeps(
     assert [c.name for c in added[Origin.META]] == ["Jeska's Will"]
 
 
-def test_the_decks_isolate_setting_counts_only_the_lists_holding_its_grace_cards(
-    deck: Deck, tmp_path: Path
-) -> None:
-    plain, isolated = graced_folders(
-        tmp_path, '[grace]\n"Battered Golem" = 8\n\n[isolate]\ngrace_cards = 1\n'
-    )
-    (plain / "profile.toml").write_text('[grace]\n"Battered Golem" = 8\n', encoding="utf-8")
+def test_ideas_isolate_automatically_and_respect_an_explicit_minimum(deck: Deck, tmp_path: Path) -> None:
+    grace = GRACE_GOLEM + '"Sol Ring" = 2\n'
+    automatic, explicit = graced_folders(tmp_path, grace + "\n[isolate]\ngrace_cards = 1\n")
+    (automatic / "profile.toml").write_text(grace, encoding="utf-8")
     lists = [entry(2, 40, 8, ["Arcane Signet", "Battered Golem"]) for _ in range(5)]
     lists += [entry(2, 40, 8, ["Mind Stone"]) for _ in range(5)]
     data = meta_data(lists)
-    soft = deck_shares(StoredDeck(plain, deck), data, now=lambda: NOW)()
-    only = deck_shares(StoredDeck(isolated, deck), data, now=lambda: NOW)()
-    # Softly, the five Golem lists weigh 8 each: Mind Stone is 5 of 45.
-    assert soft.isolation is None
+    warnings: list[str] = []
+    build = deck_shares(StoredDeck(automatic, deck), data, now=lambda: NOW, warn=warnings.append)
+    soft = build()
+    assert build() is soft
+    assert soft.isolation is not None
+    assert (soft.isolation.minimum, soft.isolation.matched, soft.isolation.applied) == (2, 0, False)
+    assert len(warnings) == 1
+    assert "2+ grace cards matched only 0 of 10" in warnings[0]
     soft_stone = soft.of("Mind Stone")
     assert soft_stone is not None
-    assert (soft_stone.share, soft_stone.count, soft_stone.total) == (pytest.approx(5 / 45), 5, 10)
-    # Isolated, only the five Golem lists count, and none of them runs Mind Stone.
+    assert (soft_stone.share, soft_stone.count, soft_stone.total) == (pytest.approx(5 / 25), 5, 10)
+    only = deck_shares(StoredDeck(explicit, deck), data, now=lambda: NOW)()
     assert only.isolation is not None
-    assert (only.isolation.matched, only.isolation.read, only.isolation.applied) == (5, 10, True)
+    assert (only.isolation.minimum, only.isolation.matched, only.isolation.read) == (1, 5, 10)
+    assert only.isolation.applied
     only_stone = only.of("Mind Stone")
     assert only_stone is not None
     assert (only_stone.share, only_stone.count, only_stone.total) == (0.0, 0, 5)
+
+
+def test_ideas_with_higher_lift_take_the_available_places(
+    deck: Deck, db: CardDb, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ideas_module, "MAX_PER_SOURCE", 1)
+    (tmp_path / "profile.toml").write_text(GRACE_GOLEM, encoding="utf-8")
+    # Mind Stone is in every list. The Signet is in four of the five matching lists and no other lists.
+    lists = [entry(2, 40, 8, ["Mind Stone", "Battered Golem", "Arcane Signet"]) for _ in range(4)]
+    lists += [entry(2, 40, 8, ["Mind Stone", "Battered Golem"])]
+    lists += [entry(2, 40, 8, ["Mind Stone"]) for _ in range(5)]
+    added = compile_ideas(StoredDeck(tmp_path, deck), meta_data(lists), db, now=lambda: NOW)
+    assert [card.name for card in added[Origin.META]] == ["Arcane Signet"]
+
+
+def test_adjacent_and_tagged_pools_cannot_supply_ideas_outside_the_isolated_lists(
+    deck: Deck, db: CardDb, tmp_path: Path
+) -> None:
+    (tmp_path / "profile.toml").write_text(ALIKE + "tag_search = true\n" + GRACE_GOLEM, encoding="utf-8")
+    lists = [entry(2, 40, 8, ["Arcane Signet", "Battered Golem"]) for _ in range(5)]
+    adjacent = [peer(i, ["Mind Stone"]) for i in range(3)]
+    tagged = tag_pool("Landfall", *([["Jeska's Will"]] * 3))
+    added = compile_ideas(
+        StoredDeck(tmp_path, deck), meta_data(lists), db, now=lambda: NOW, adjacent=adjacent, tagged=[tagged]
+    )
+    assert [card.name for card in added[Origin.META]] == ["Arcane Signet"]
+    assert added[Origin.ADJACENT] == []
+    assert added[Origin.TAGGED] == []
+
+
+def test_rejudge_and_legacy_use_the_same_isolated_idea_test(deck: Deck, db: CardDb, tmp_path: Path) -> None:
+    plain, graced = graced_folders(tmp_path, GRACE_GOLEM)
+    lists = [entry(2, 40, 8, ["Arcane Signet", "Battered Golem", "Mind Stone"]) for _ in range(3)]
+    lists += [entry(2, 40, 8, ["Arcane Signet", "Battered Golem"]) for _ in range(2)]
+    lists += [entry(2, 40, 8, ["Mind Stone"]) for _ in range(10)]
+    data = meta_data(lists)
+    for folder in (plain, graced):
+        seed(folder, deck, db, "Mind Stone", Actor.CMDR, origin=Origin.META)
+        seed(folder, deck, db, "Arcane Signet", Actor.ARCHIDEKT)
+    assert judge(graced, deck, db, data) == ["Mind Stone"]
+    assert judge(plain, deck, db, data) == ["Arcane Signet"]
+    relabelled = relabel_legacy_ideas(StoredDeck(graced, deck), data, db, now=lambda: NOW)
+    assert [card.name for card in relabelled] == ["Arcane Signet"]
+
+
+def test_isolation_rechecks_open_ideas_even_when_alike_decks_still_play_them(
+    deck: Deck, db: CardDb, tmp_path: Path
+) -> None:
+    (tmp_path / "profile.toml").write_text(ALIKE + GRACE_GOLEM, encoding="utf-8")
+    seed(tmp_path, deck, db, "Mind Stone", Actor.CMDR, origin=Origin.ADJACENT)
+    seed(tmp_path, deck, db, "Arcane Signet", Actor.CMDR, origin=Origin.ADJACENT)
+    data = meta_data([entry(2, 40, 8, ["Arcane Signet", "Battered Golem"]) for _ in range(5)])
+    alike = [peer(i, ["Mind Stone", "Arcane Signet"]) for i in range(5)]
+    assert judge(tmp_path, deck, db, data, adjacent=alike) == ["Mind Stone"]
+    kept = read_board(tmp_path).find("Arcane Signet")
+    assert kept is not None
+    assert kept.origin is Origin.META
+
+
+def test_meta_ideas_stay_open_during_a_topdeck_outage(deck: Deck, db: CardDb, tmp_path: Path) -> None:
+    (tmp_path / "profile.toml").write_text(GRACE_GOLEM, encoding="utf-8")
+    meta = seed(tmp_path, deck, db, "Mind Stone", Actor.CMDR, origin=Origin.META)
+    seed(tmp_path, deck, db, "Jeska's Will", Actor.CMDR, origin=Origin.DECKS)
+    data = unavailable_lists(meta_data([], [peer(i, ["Battered Golem"]) for i in range(5)]))
+    assert judge(tmp_path, deck, db, data) == ["Jeska's Will"]
+    assert card_state(tmp_path, meta)[0] is Status.OPEN
 
 
 def signet_lists() -> list[Entry]:

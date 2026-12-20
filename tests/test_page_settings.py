@@ -68,7 +68,7 @@ def test_settings_shows_the_current_decks_search_even_without_isolation() -> Non
     seen = run("""
     state.view = { id: 1, grace: { lists: 42, discovery: {
       matched: 7, minimum: 2, windowDays: 180, added: 3, incomplete: false
-    } } };
+    } }, ideaGrace: { isolation: { minimum: 2, applied: true, matched: 7, read: 42 } } };
     await open();
     const summary = $("settings-grace-summary");
     const text = summary.textContent;
@@ -77,7 +77,10 @@ def test_settings_shows_the_current_decks_search_even_without_isolation() -> Non
     await open();
     return { text, hidden: summary.hidden };
     """)
-    assert seen["text"] == "Found 7 lists with 2+ grace cards in 180 days · 3 added · 42 lists counted"
+    assert seen["text"] == (
+        "Found 7 lists with 2+ grace cards in 180 days · 3 added · 42 lists counted"
+        " · Considering uses 7 of 42 lists with 2+ grace cards."
+    )
     assert seen["hidden"] is True
 
 
@@ -354,7 +357,7 @@ def test_the_isolate_box_shows_the_profiles_setting_and_saves_with_the_rest() ->
     return { shown, label, saves: saves().map((c) => c[6]), closed: !$("settings-dialog").open };
     """)
     assert seen["shown"] == "2"
-    assert seen["label"] == "Grace cards a list must hold; empty counts every list"
+    assert seen["label"] == "Minimum grace cards. Leave blank for automatic isolation in Considering only."
     assert seen["saves"] == [1, None]
     assert seen["closed"] is True
 

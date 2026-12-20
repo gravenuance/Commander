@@ -534,6 +534,35 @@ def test_the_breakdown_and_tooltip_show_lists_found_added_and_counted_by_grace()
     )
 
 
+def test_considering_prioritises_strategy_cards_across_sources_and_warns_on_fallback() -> None:
+    seen = run("""
+    const regular = card({ id: "common", share: combined(1, 5, 5, { lift: 0, other: part(1, 12, 12) }) });
+    const niche = card({ id: "niche", origin: "archidekt decks",
+      share: combined(0.9, 4, 5, { lift: 0.8, other: part(0, 0, 12) }) });
+    const ideas = [regular, niche, card({ id: "mine", source: "you", origin: null })];
+    const grace = { cards: [{ name: "Hulk", factor: 10 }], lists: 5, holding: 5,
+      isolation: { minimum: 1, applied: true, matched: 5, read: 17 } };
+    state.view = { ideaGrace: grace };
+    renderConsidering(ideas);
+    const first = $("considering-grace")?.textContent;
+    const pop = buildTile(niche);
+    state.view = { ideaGrace: { ...grace, lists: 17, isolation: { applied: false, matched: 3, read: 17 } } };
+    renderConsidering([]);
+    const warning = $("considering-grace")?.textContent;
+    state.view = {};
+    renderConsidering([]);
+    return { order: considering(ideas).map((c) => c.id), first, warning,
+      hidden: $("considering-grace")?.hidden,
+      grace: texts(pop, ".share-grace"), comparison: texts(pop, ".share-comparison") };
+    """)
+    assert seen["order"] == ["mine", "niche", "common"]
+    assert seen["first"] == "Considering uses 5 of 17 lists with 1+ grace cards."
+    assert seen["comparison"] == ["4 of 5 matching lists · 0 of 12 other lists"]
+    assert seen["grace"] == ["Counting only lists with 1+ of Hulk ×10: 5 of 17 lists"]
+    assert seen["warning"] == "Only 3 matches. Considering uses all 17 weighted lists."
+    assert seen["hidden"] is True
+
+
 def test_the_grid_tooltip_names_two_grace_cards_and_counts_the_rest() -> None:
     seen = run("""
     const gridCard = { name: "Sol Ring", quantity: 1, image: null, category: "Artifact", label: "",

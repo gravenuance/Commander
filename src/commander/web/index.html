@@ -217,6 +217,7 @@
               </button>
             </h2>
             <div id="considering-body" class="panel-body" hidden>
+              <p id="considering-grace" class="muted small" role="status" hidden></p>
               <div id="list-considering" class="cards" role="list"></div>
               <p id="empty-considering" class="empty" hidden><span aria-hidden="true">🃏</span> Nothing to consider. Propose a card above.</p>
               <details id="rejected" class="fold-group" hidden>
@@ -381,7 +382,7 @@
   </section>
   <section class="setting" aria-labelledby="settings-grace-title">
     <h3 id="settings-grace-title">Grace cards</h3>
-    <p class="muted small">Lists holding these cards count more in this deck's percentages and ideas.</p>
+    <p class="muted small">Considering prioritizes cards more common in matching lists.</p>
     <p id="settings-grace-summary" class="muted small" hidden></p>
     <ul id="settings-grace" class="setting-grace" aria-label="Grace cards"></ul>
     <div class="setting-grace-add">
@@ -391,9 +392,9 @@
              aria-label="Factor for the new card">
       <button id="settings-grace-add" class="button" type="button">Add card</button>
     </div>
-    <label class="setting-isolate">Count only lists holding at least
-      <input id="settings-isolate" class="grace-factor" type="number" min="1" step="1" placeholder="all"
-             aria-label="Grace cards a list must hold; empty counts every list"> of them</label>
+    <label class="setting-isolate">Minimum matches for ideas, deck percentages and cuts
+      <input id="settings-isolate" class="grace-factor" type="number" min="1" step="1" placeholder="Auto"
+             aria-label="Minimum grace cards. Leave blank for automatic isolation in Considering only."></label>
   </section>
   <p id="settings-error" class="field-error" role="alert" hidden></p>
   <div class="dialog-actions">

@@ -16,13 +16,16 @@ the Kish effective sample size of the weights, so a few heavy lists count as the
 
 import logging
 import math
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from itertools import compress
 from types import MappingProxyType
 
 from commander.answers import card_key
 from commander.deckcache import Clock
+from commander.grace import GraceSearch
 from commander.metadata import GraceDiscovery, MetaData, PeerList, listed_entries
 from commander.tournaments import Entry
 
@@ -67,6 +70,17 @@ class WeightedShare:
     # None when that source gave no lists.
     meta: SourceShare | None
     archidekt: SourceShare | None
+    # Raw share in the nonmatching lists, when the table compares the two groups.
+    other: SourceShare | None = None
+
+    @property
+    def lift(self) -> float | None:
+        """The difference in raw shares between matching and nonmatching lists."""
+        if self.other is None:
+            return None
+        # Use a common denominator so equal differences take the same rank.
+        numerator = self.count * self.other.total - self.other.count * self.total
+        return numerator / (self.total * self.other.total)
 
 
 @dataclass(slots=True, frozen=True)
@@ -173,6 +187,20 @@ def weighted_shares(
     isolate counts only the lists and decks holding at least that many grace cards (ADR 0070), unless fewer
     than MIN_ISOLATED_LISTS do: then every list counts, and the table's `isolation` says so.
     """
+    return _weighted_shares(data, now=now, grace=grace, isolate=isolate, compare_other=False)
+
+
+def idea_shares(
+    data: MetaData | None, *, now: Clock, grace: Mapping[str, float], isolate: int | None
+) -> ShareTable:
+    """Shares for Considering, isolating on the grace search's minimum and comparing with other lists."""
+    minimum = GraceSearch.for_keys(grace, isolate).minimum if grace else isolate
+    return _weighted_shares(data, now=now, grace=grace, isolate=minimum, compare_other=True)
+
+
+def _weighted_shares(
+    data: MetaData | None, *, now: Clock, grace: Mapping[str, float], isolate: int | None, compare_other: bool
+) -> ShareTable:
     if data is None:
         return NO_SHARES
     discovery = data.discovery if grace else None
@@ -183,15 +211,34 @@ def weighted_shares(
     held_in_decks = [_keys(p.cards) for p in peers]
     list_weights = [_list_weight(e, moment) for e in lists]
     deck_weights = [deck_weight(p, moment) for p in peers]
-    isolation = _isolation(isolate, [*held_in_lists, *held_in_decks], grace)
+    held = [*held_in_lists, *held_in_decks]
+    matches = [len(keys.intersection(grace)) >= isolate for keys in held] if isolate is not None else []
+    isolation = _isolation(isolate, matches)
+    other_total = 0
+    other_counts: Counter[str] = Counter()
     if isolation and isolation.applied:
-        held_in_lists, list_weights = _holding(held_in_lists, list_weights, grace, isolation.minimum)
-        held_in_decks, deck_weights = _holding(held_in_decks, deck_weights, grace, isolation.minimum)
+        if compare_other and isolation.matched < isolation.read:
+            other_total = isolation.read - isolation.matched
+            for keys, match in zip(held, matches, strict=True):
+                if not match:
+                    other_counts.update(keys)
+        lists_kept, decks_kept = matches[: len(lists)], matches[len(lists) :]
+        held_in_lists = list(compress(held_in_lists, lists_kept))
+        list_weights = list(compress(list_weights, lists_kept))
+        held_in_decks = list(compress(held_in_decks, decks_kept))
+        deck_weights = list(compress(deck_weights, decks_kept))
     meta = _Source.of(held_in_lists, _graced(list_weights, held_in_lists, grace))
     archidekt = _Source.of(held_in_decks, _graced(deck_weights, held_in_decks, grace))
     total = meta.total + archidekt.total
     if not total:
         return replace(NO_SHARES, discovery=discovery) if discovery is not None else NO_SHARES
+
+    def other_share(key: str) -> SourceShare | None:
+        if not other_total:
+            return None
+        count = other_counts[key]
+        return SourceShare(count / other_total, count, other_total)
+
     cards = {
         key: WeightedShare(
             (meta.weight.get(key, 0.0) + archidekt.weight.get(key, 0.0)) / total,
@@ -199,12 +246,15 @@ def weighted_shares(
             total,
             meta.share_of(key),
             archidekt.share_of(key),
+            other_share(key),
         )
-        for key in meta.count.keys() | archidekt.count.keys()
+        for key in meta.count.keys() | archidekt.count.keys() | other_counts.keys()
     }
     return ShareTable(
         cards,
-        WeightedShare(0.0, 0, total, meta.share_of(_NO_CARD), archidekt.share_of(_NO_CARD)),
+        WeightedShare(
+            0.0, 0, total, meta.share_of(_NO_CARD), archidekt.share_of(_NO_CARD), other_share(_NO_CARD)
+        ),
         effective_sample_size([*meta.scaled, *archidekt.scaled]),
         graced_count([*held_in_lists, *held_in_decks], grace),
         isolation,
@@ -212,30 +262,16 @@ def weighted_shares(
     )
 
 
-def _isolation(
-    isolate: int | None, held: Sequence[frozenset[str]], grace: Mapping[str, float]
-) -> Isolation | None:
+def _isolation(isolate: int | None, matches: Sequence[bool]) -> Isolation | None:
     """What isolating on `isolate` grace cards does to these lists; None when it is not asked for or there
     are no lists. A fallback is logged here, so no caller can leave it silent."""
-    if isolate is None or not held:
+    if isolate is None or not matches:
         return None
-    matched = sum(_holds(keys, grace, isolate) for keys in held)
-    isolation = Isolation(isolate, matched, len(held), matched >= MIN_ISOLATED_LISTS)
+    matched = sum(matches)
+    isolation = Isolation(isolate, matched, len(matches), matched >= MIN_ISOLATED_LISTS)
     if isolation.note:
         log.warning("%s", isolation.note)
     return isolation
-
-
-def _holds(keys: frozenset[str], grace: Mapping[str, float], minimum: int) -> bool:
-    return len(keys.intersection(grace)) >= minimum
-
-
-def _holding(
-    held: Sequence[frozenset[str]], weights: Sequence[float], grace: Mapping[str, float], minimum: int
-) -> tuple[list[frozenset[str]], list[float]]:
-    """The lists holding at least `minimum` grace cards, with their weights."""
-    kept = [(keys, w) for keys, w in zip(held, weights, strict=True) if _holds(keys, grace, minimum)]
-    return [keys for keys, _ in kept], [w for _, w in kept]
 
 
 def grace_factor(held: Iterable[str], grace: Mapping[str, float]) -> float:

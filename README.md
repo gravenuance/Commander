@@ -361,8 +361,8 @@ search does not filter by. A Moxfield deck counts as much as an Archidekt one, a
 commanders and cards as an Archidekt deck read counts once. If Moxfield refuses the requests, `sync` says so
 and carries on with Archidekt alone ([ADR 0066](docs/adr/0066-moxfield-peer-decks-beside-archidekt.md)).
 
-The lists feed one weighted share per card, which the app shows on each card: recent lists and well-placed
-tournament entries count for more, and a card is an idea for Considering when the lower bound of its share
+The app shows a weighted share per card. Considering can use a smaller sample when you set grace cards.
+Recent lists and well-placed tournament entries count for more. A card qualifies when its share's lower bound
 is high enough for the number of lists read
 ([ADR 0026](docs/adr/0026-one-weighted-share-per-card.md)). `meta` itself keeps showing plain shares.
 
@@ -407,7 +407,7 @@ tag_search = true            # also learn from decks carrying the deck's 3 main 
 "Basalt Monolith" = 3
 "Rings of Brighthearth" = 2
 
-[isolate]                    # count only lists holding at least this many grace cards; off when missing
+[isolate]                    # override the minimum for ideas and apply it to deck percentages and cuts too
 grace_cards = 2
 ```
 
@@ -444,13 +444,17 @@ The search can miss decks with uninformative titles or low view counts. Settings
 breakdown show matches, additions and the number of lists used. After changing grace cards, sync for new
 matches ([ADR 0073](docs/adr/0073-grace-discovery.md)).
 
-**Isolating a minority build.** `[isolate] grace_cards = 2` counts only the meta lists and
-recent decks that hold at least that many grace cards, from 1 up to the number of grace cards (`grace_cards`
-sits in its own table because a key in `[grace]` is a card name, and Isolate is a card). The grace factors
-still weigh the lists that are kept. With fewer than 5 matching lists the shares fall back to the soft grace
-weights and say so: the percentage's breakdown in the app, the warnings of `cmdr sync` and the log carry the
-note. It is off when the table is missing; set it in the file or in Settings (*Count only lists holding at least
-... of them*, empty for off), and `cmdr profile` shows it
+**Considering a minority build.** With at least five matching lists, Considering automatically judges
+suggestions on those lists alone. For example, a card in four of five matching lists and none of the
+others ranks ahead of a staple in every list. The pill shows the weighted share among the matches.
+Open it to compare the raw counts in both groups. With fewer than five matches, Considering warns
+and uses the full weighted sample. Without grace cards the usual sources and ordering apply
+([ADR 0074](docs/adr/0074-considering-grace.md)).
+
+Leave the minimum empty in Settings to use that automatic rule for ideas and keep the full weighted
+sample for deck percentages and cuts. Enter a minimum to use it for all three. For example,
+`[isolate] grace_cards = 2` requires two distinct grace cards. The minimum can run from one to the number
+of grace cards. The same five-list fallback applies. `cmdr profile` shows your explicit setting
 ([ADR 0070](docs/adr/0070-isolate-the-lists-holding-the-grace-cards.md)).
 
 ### Deck themes
@@ -525,7 +529,8 @@ queued to add that the deck on Archidekt already holds stays queued: Review offe
 
 Each `sync` also compiles ideas from other players into Considering
 ([ADR 0028](docs/adr/0028-ideas-from-four-sources.md)), up to 50 per source, and only for cards the deck
-lacks that its profile, bracket ceiling and budget allow:
+lacks that its profile, bracket ceiling and budget allow. When grace isolates a strategy, only the first
+two sources supply automatic ideas. Alike and tagged decks resume when isolation falls back.
 
 - **meta** ("Tournament lists" in the app): the staples of the commander's TopDeck.gg lists, for decks at
   bracket 4 and 5.
@@ -663,7 +668,9 @@ base against Frank Karsten's published numbers
   average card) and over budget (up to 25% above its dearest card). **Put swaps on the board** lists them
   under Considering, each with its cut, for the usual Review and save.
 
-- **Considering**, on the right, lists every idea for the deck in this order: yours, Claude's, the meta's,
+- **Considering**, on the right, lists your ideas first, then Claude's. When grace isolation leaves other
+  lists for comparison, it groups tournament and peer ideas together. Within budget it ranks them by how much
+  more often the matching lists play each card, then by weighted share. The usual order is yours, Claude's, the meta's,
   the Archidekt decks' for the deck's commander, alike commanders', tagged decks', then the rest. Within each
   group ideas over the deck's budget come last, and the others by the share their pill shows ("34%"), the
   combined weighted share. The pill's colour says which source the idea is credited to: tournament lists, the

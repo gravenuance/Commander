@@ -187,6 +187,15 @@ function graceLine(grace, limit = Infinity) {
   return [line, discoveryLine(grace)].filter(Boolean).join(" · ");
 }
 
+function ideaSampleLine(grace) {
+  const sample = grace?.isolation;
+  if (!sample) return grace?.cards?.length && !grace.lists ? "No lists yet. Sync to find matching lists." : "";
+  if (sample.applied) return `Considering uses ${sample.matched} of ${sample.read} lists with ${sample.minimum}+ grace cards.`;
+  const matches = sample.matched === 1 ? "1 match" : `${sample.matched} matches`;
+  const lists = sample.read === 1 ? "1 weighted list" : `all ${sample.read} weighted lists`;
+  return `Only ${matches}. Considering uses ${lists}.`;
+}
+
 function discoveryLine(grace) {
   const discovery = grace?.discovery;
   if (!discovery) return "";

@@ -6,8 +6,9 @@ above; lower brackets get the peer decks' only. A card is one of these ideas whe
 weighted share, over every list read, reaches IDEA_LOWER_BOUND (ADR 0026); it belongs to the source that
 plays it more. An idea's score is that source's weighted share times its weight for the deck's play style
 (ADR 0031); adjacent and tagged ideas have no such share and use the pool's recency-weighted one (ADR 0071).
-Each source puts at most MAX_PER_SOURCE ideas on the board, highest score first. An idea with no deck card
-to replace is still put on the board, where the app lists it as "No cut yet". A deck whose profile names
+Each source puts at most MAX_PER_SOURCE ideas on the board, highest score first. With grace cards, Considering
+uses the matching lists when enough were found and ranks their ideas by lift, then score. An idea with no deck
+card to replace is still put on the board, where the app lists it as "No cut yet". A deck whose profile names
 commanders that play alike also gets the cards at least half of their pooled recent peer decks play
 ("adjacent decks"). So does one whose Archidekt theme tags find recent decks of other commanders ("tagged
 decks"), each tag's decks a pool of their own. Ideas pass the profile's exclusions, bracket ceiling and
@@ -71,7 +72,7 @@ from commander.spellbook import ComboMatches
 from commander.store import StoredDeck
 from commander.suggest import IdeaFilter, combo_pieces, fast_mana_count, name_keys_of, role_count
 from commander.themereading import read_deck_themes
-from commander.weightedshare import NO_SHARES, ShareTable, SourceShare, weighted_shares
+from commander.weightedshare import NO_SHARES, ShareTable, SourceShare, idea_shares
 
 MAX_PER_SOURCE = 50
 # The reason `suggest --to-board` gives an idea for a role the deck holds too few of.
@@ -99,6 +100,7 @@ class Idea:
     multiplier: float = 1.0
     # For an adjacent or tagged idea: how many of the pooled decks play it.
     pool: OriginPool | None = None
+    lift: float | None = None
 
     @property
     def score(self) -> float:
@@ -107,7 +109,7 @@ class Idea:
 
 
 def _best_first(ideas: list[Idea]) -> list[Idea]:
-    return sorted(ideas, key=lambda idea: (-idea.score, idea.name))
+    return sorted(ideas, key=lambda idea: (-(idea.lift or 0.0), -idea.score, idea.name))
 
 
 def staple_ideas(deck: Deck, staples: Staples, since: date, table: ShareTable = NO_SHARES) -> list[Idea]:
@@ -134,9 +136,12 @@ def _staple_idea(deck: Deck, row: CardShare, staples: Staples, since: date, tabl
         scope = "" if table.discovery or table.isolation else "most-viewed recent "
         parts.append(f"in {decks.count} of {decks.total} {scope}{staples.sites} decks")
     reason = "; ".join(parts)
+    lift = found.lift if found else None
     if meta and meta.total and (not decks or not decks.total or meta.share >= decks.share):
-        return Idea(row.name, Origin.META, reason, meta.share, multiplier=row.multiplier)
-    return Idea(row.name, Origin.DECKS, reason, decks.share if decks else 0.0, multiplier=row.multiplier)
+        return Idea(row.name, Origin.META, reason, meta.share, multiplier=row.multiplier, lift=lift)
+    return Idea(
+        row.name, Origin.DECKS, reason, decks.share if decks else 0.0, multiplier=row.multiplier, lift=lift
+    )
 
 
 def _pooled_reason(row: CardShare, total: int, decks: str) -> str:
@@ -205,7 +210,7 @@ def deck_shares(
 ) -> Callable[[], ShareTable]:
     """The deck's weighted shares, worked out when first asked and kept: a merge hands it to `rejudge_ideas`,
     `relabel_legacy_ideas` and `compile_ideas` (their `share_table`), which then share one. `warn` is told
-    when the profile's isolate setting could not be applied (once, when the shares are worked out)."""
+    when isolation could not be applied (once, when the shares are worked out)."""
 
     def shares() -> ShareTable:
         table = _profile_shares(read_profile(stored.folder), data, now)
@@ -217,7 +222,7 @@ def deck_shares(
 
 
 def _profile_shares(profile: Profile, data: MetaData, now: Clock) -> ShareTable:
-    return weighted_shares(data, now=now, grace=profile.grace_by_key(), isolate=profile.isolate)
+    return idea_shares(data, now=now, grace=profile.grace_by_key(), isolate=profile.isolate)
 
 
 def compile_ideas(
@@ -230,7 +235,7 @@ def compile_ideas(
     tagged: Sequence[TaggedDecks] = (),
     share_table: Callable[[], ShareTable] | None = None,
 ) -> dict[Origin, list[BoardCard]]:
-    """Put each source's highest-scoring ideas on the deck's board; what each added.
+    """Put each source's top ideas on the deck's board; what each added.
 
     adjacent holds the pooled decks of the commanders the deck's profile names as alike (ADR 0028); tagged
     the decks of other commanders found by each of the deck's theme tags. share_table is `deck_shares` when
@@ -245,8 +250,9 @@ def compile_ideas(
     profile = read_profile(stored.folder)
     table = share_table() if share_table else _profile_shares(profile, data, now)
     ideas = staple_ideas(deck, all_staples(deck, data, db, is_staple=table.is_idea), data.since, table)
-    ideas += adjacent_ideas(deck, adjacent, profile.adjacent, db, now=now)
-    ideas += tagged_ideas(deck, tagged, db, now=now)
+    if table.isolation is None or not table.isolation.applied:
+        ideas += adjacent_ideas(deck, adjacent, profile.adjacent, db, now=now)
+        ideas += tagged_ideas(deck, tagged, db, now=now)
     shares = table.fractions() or None
     board = read_board(stored.folder)
     main = db.resolve(deck.main_cards)
@@ -269,7 +275,7 @@ def compile_ideas(
         info = infos.get(idea.name.casefold())
         return budget.within(info.cheapest_cents if info else None)
 
-    # Within the deck's working budget first, highest score first within each half (ADR 0025).
+    # Keep the idea ranking within each part of the working budget (ADR 0025).
     ideas.sort(key=lambda idea: not within(idea))
     service = BoardService(stored.folder, deck, db, now=now)
     added: dict[Origin, list[BoardCard]] = {}
@@ -341,8 +347,9 @@ class _IdeaJudge:
         return self.held_roles(role) >= int(found["target"])
 
     def source_gone(self, card: BoardCard) -> bool:
-        """An alike idea with no profile commander group left, or a tagged one with the tag search off or
-        its tag no longer among the deck's."""
+        """Whether the profile or isolation leaves this pooled idea to the commander's own test."""
+        if self.table.isolation and self.table.isolation.applied:
+            return card.origin in {Origin.ADJACENT, Origin.TAGGED}
         return (card.origin is Origin.ADJACENT and not self.profile.adjacent) or (
             card.origin is Origin.TAGGED
             and (not self.profile.tag_search or (card.origin_tag or "").casefold() not in self.deck_tags)
@@ -413,9 +420,10 @@ def rejudge_ideas(
     half of the pooled decks' recency weight that plays it, a tagged one by its own tag's pool; `adjacent`
     is None when a group's decks could not be read, and a pool too small to name staples judges nothing. An
     alike idea whose commander groups the profile no longer lists, and a tagged one while the profile's tag
-    search is off, have lost their source: they face the commander's own test (`ShareTable.is_idea`) like a
-    meta idea, a failing one is turned down and a passing one relabelled to the source that plays it more
-    (`relabel_pooled_open`), nothing without a list read. An old `suggest --to-board` idea (by cmdr, no
+    search is off, have lost their source, as do both pooled sources while isolation applies. They face
+    the commander's own test (`ShareTable.is_idea`). A failing one is turned down and a passing one relabelled
+    to the source that plays it more (`relabel_pooled_open`). Without a list read, both wait. An old
+    `suggest --to-board` idea (by cmdr, no
     origin) is turned down once what it was filed for no longer holds: the deck holds its short role's
     target, it matches none of the deck's themes as `suggest` reads them now, or it completes no near-miss
     combo of the saved combo list. That list is `saved_combos`, which gives the deck's fresh one or None
@@ -500,16 +508,21 @@ def _labels(
 ) -> dict[str, Relabel]:
     if not chosen:
         return {}
-    wanted = {card_key(card.name) for card in chosen}
+    wanted = {card_key(card.name) for card in chosen if (share := table.of(card.name)) and share.count}
     found: dict[str, Idea] = {}
-    if data is not None:
+    if data is not None and wanted:
         staples = all_staples(deck, data, db, is_staple=lambda name: card_key(name) in wanted)
         for row in staples.rows:
             found[card_key(row.name)] = _staple_idea(deck, row, staples, data.since, table)
+    reason = (
+        "reconsidered; no matching list plays it"
+        if table.isolation and table.isolation.applied
+        else NO_LIST_PLAYS_IT
+    )
     labels: dict[str, Relabel] = {}
     for card in chosen:
         idea = found.get(card_key(card.name))
-        labels[card.id] = Relabel(idea.origin, idea.reason) if idea else Relabel(None, NO_LIST_PLAYS_IT)
+        labels[card.id] = Relabel(idea.origin, idea.reason) if idea else Relabel(None, reason)
     return labels
 
 
@@ -649,13 +662,6 @@ def compile_ideas_with_adjacent(
 ) -> dict[Origin, list[BoardCard]]:
     """`compile_ideas` with the pools `gather_idea_pools` reads; each site unread for the alike commanders is
     named to warn once, and each whose refresh failed."""
-    pools = gather_idea_pools(
-        stored, db, sources, cache_root, now=now, refresh=refresh, warn=warn, on_progress=on_progress
-    )
-    for site, why in _first_per_site(pools.unread):
-        warn(unread_site_warning(site, why))
-    for site, why in _first_per_site(pools.stale):
-        warn(stale_site_warning(site, why))
     data = gather_grace(
         stored.deck,
         data,
@@ -667,7 +673,20 @@ def compile_ideas_with_adjacent(
         warn=warn,
         on_progress=on_progress,
     )
-    return compile_ideas(stored, data, db, now=now, adjacent=pools.decks, tagged=pools.tagged)
+    shares = deck_shares(stored, data, now=now, warn=warn)
+    isolation = shares().isolation
+    if isolation and isolation.applied:
+        return compile_ideas(stored, data, db, now=now, share_table=shares)
+    pools = gather_idea_pools(
+        stored, db, sources, cache_root, now=now, refresh=refresh, warn=warn, on_progress=on_progress
+    )
+    for site, why in _first_per_site(pools.unread):
+        warn(unread_site_warning(site, why))
+    for site, why in _first_per_site(pools.stale):
+        warn(stale_site_warning(site, why))
+    return compile_ideas(
+        stored, data, db, now=now, adjacent=pools.decks, tagged=pools.tagged, share_table=shares
+    )
 
 
 def _first_per_site(items: Iterable[tuple[Site, str]]) -> list[tuple[Site, str]]:

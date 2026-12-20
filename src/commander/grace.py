@@ -24,8 +24,12 @@ class GraceSearch:
 
     @classmethod
     def for_profile(cls, profile: "Profile") -> "GraceSearch":
-        keys = frozenset(profile.grace_by_key())
-        return cls(keys, profile.isolate or min(2, len(keys)))
+        return cls.for_keys(profile.grace_by_key(), profile.isolate)
+
+    @classmethod
+    def for_keys(cls, keys: Iterable[str], isolate: int | None) -> "GraceSearch":
+        held = frozenset(keys)
+        return cls(held, isolate if isolate is not None else min(2, len(held)))
 
     def matches(self, names: Iterable[str]) -> bool:
         return len(self.keys.intersection(card_key(name) for name in names)) >= self.minimum

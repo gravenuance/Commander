@@ -937,6 +937,19 @@ def test_reconsidering_a_turned_down_maybeboard_card_relabels_it_from_the_cached
     assert (latest["action"], latest["actor"], latest["card"]) == ("reopened", "you", "Mind Stone")
 
 
+def test_reconsidering_a_card_only_the_other_lists_play_keeps_it_neutral(
+    desk: Desk, settings: DeskSettings, fake: FakeArchidekt
+) -> None:
+    fake.topdeck.events = magda_events()
+    fetch_meta(settings, fake)
+    profile_file(settings).write_text('[grace]\n"Battered Golem" = 4\n', encoding="utf-8")
+    card_id = legacy_card(settings, "Arcane Signet")
+    desk.decide(DECK, card_id, "reopen", None, "")
+    card = next(c for c in items(desk.deck(DECK), "cards") if c["id"] == card_id)
+    assert (card["status"], card["source"], card["origin"]) == ("open", "archidekt", None)
+    assert card["reason"] == "reconsidered; no matching list plays it"
+
+
 def test_reconsidering_a_card_no_cached_list_plays_keeps_it_neutral_and_says_so(
     desk: Desk, settings: DeskSettings
 ) -> None:
@@ -1263,7 +1276,7 @@ def test_saving_grace_cards_refreshes_considering_from_cached_lists(
 
 def test_the_settings_dialog_has_a_grace_section_with_a_name_a_factor_and_an_add_button() -> None:
     dialog = page_html().split('<dialog id="settings-dialog"', 1)[1].split("</dialog>", 1)[0]
-    assert "Lists holding these cards count more in this deck's percentages and ideas." in dialog
+    assert "Considering prioritizes cards more common in matching lists." in dialog
     name = re.search(r'<input[^>]*id="settings-grace-name"[^>]*>', dialog)
     factor = re.search(r'<input[^>]*id="settings-grace-factor"[^>]*>', dialog)
     assert name is not None
@@ -1783,6 +1796,32 @@ def test_grace_cards_weight_the_decks_shares_and_the_view_counts_the_lists_holdi
             "meta": {"share": pytest.approx(310 / 355, abs=1e-4), "count": 5, "total": 6},
         }
     ]
+
+
+def test_considering_automatically_isolates_ideas_without_changing_the_grid(
+    desk: Desk, settings: DeskSettings, fake: FakeArchidekt
+) -> None:
+    fake.topdeck.events = magda_events()
+    fetch_meta(settings, fake)
+    profile_file(settings).write_text('[grace]\n"Battered Golem" = 4\n', encoding="utf-8")
+    view = desk.deck(DECK)
+    stone = next(c for c in items(view, "cards") if c["name"] == "Mind Stone")
+    share = cast("Json", stone["share"])
+    assert (share["count"], share["total"], share["label"]) == (5, 5, "100%")
+    assert share["other"] == {"share": 0.0, "count": 0, "total": 1}
+    assert share["lift"] == 1.0
+    assert cast("Json", view["ideaGrace"])["lists"] == 5
+    assert cast("Json", view["grace"])["lists"] == 6
+    grid = {c["name"]: c for g in items(view, "grid") for c in cast("list[Json]", g["cards"])}
+    assert cast("Json", grid["Battered Golem"]["share"])["total"] == 6
+    desk.decide(DECK, str(stone["id"]), "reject", None, "")
+    rejected = read_board(profile_file(settings).parent).find("Mind Stone")
+    assert rejected is not None
+    assert rejected.rejected_share == pytest.approx(1.0)
+    profile_file(settings).write_text('[grace]\n"Arcane Signet" = 4\n', encoding="utf-8")
+    fallback = cast("Json", desk.deck(DECK)["ideaGrace"])
+    assert fallback["lists"] == 6
+    assert cast("Json", fallback["isolation"])["applied"] is False
 
 
 def test_the_view_says_whether_isolating_applied_or_fell_back_to_the_soft_weights(

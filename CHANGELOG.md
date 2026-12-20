@@ -5,6 +5,8 @@
 ## 1.13.0 - 2026-12-20
 
 ### Changed
+- Considering now uses matching lists automatically when at least five qualify. Cards more common in
+  those lists than in the others move up. With fewer matches, Considering warns and uses all weighted lists.
 - Grace cards now help find additional lists during sync. Lists matching several cards can count up to
   40 times as much. Settings and the share breakdown show how many lists matched, were added and counted.
 - Brackets follow the official update of 2026-12-14 (ADR 0072): a two-card combo that wins or a fast-mana game
